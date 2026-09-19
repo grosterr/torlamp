@@ -55,6 +55,32 @@ services:
       # TorrServer doesn't start with no network for its first seconds.
       warp:
         condition: service_healthy
+    # MatriX.141.10 can hit a Go "concurrent map read and map write" fatal and
+    # then HANG instead of exiting: the container stays "Up", port 8090 goes
+    # dead and restart: unless-stopped never fires. The healthcheck flags that
+    # state and the autoheal service below restarts the container.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "5", "-O", "/dev/null", "http://127.0.0.1:8090/echo"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    labels:
+      - autoheal=true
+    restart: unless-stopped
+
+  # Restarts TorrServer when its healthcheck fails — see docker-compose.yml.
+  autoheal:
+    image: willfarrell/autoheal:1.2.0
+    container_name: autoheal
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - AUTOHEAL_CONTAINER_LABEL=autoheal
+      - AUTOHEAL_INTERVAL=30
+      - AUTOHEAL_START_PERIOD=120
+      - TZ=Europe/Kyiv
+    mem_limit: 64m
     restart: unless-stopped
 
   jackett:

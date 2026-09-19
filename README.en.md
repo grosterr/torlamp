@@ -311,6 +311,7 @@ $t = Invoke-RestMethod -Uri "http://127.0.0.1:8090/torrents" -Method Post `
 - **Solution (already applied in this repository):** the TorrServer version is pinned to the stable `MatriX.141.10` via the `ghcr.io/yourok/torrserver` image (the tag is set by the `TORRSERVER_VERSION` variable in `.env`). Do **not** use the `yourok/torrserver:latest` image — on every start it downloads the newest binary from GitHub, meaning the version is uncontrolled.
 - When bug #766 is fixed — just raise `TORRSERVER_VERSION` in `.env` and run `docker compose up -d torrserver`.
 - Check the current version: `Invoke-RestMethod http://127.0.0.1:8090/echo`. Data/settings are now stored in `torrserver_data/` and survive container recreation.
+- **Hang instead of crash:** occasionally MatriX.141.10 also hits `concurrent map read and map write`, but instead of exiting it hangs — the container shows `Up` while port 8090 is dead, so a plain `restart` policy never fires. TorrServer therefore has a healthcheck (`/echo` every 30 s) and the `autoheal` service restarts it as soon as it turns `unhealthy` (~2 min). Status: `docker ps` → `torrserver ... (healthy)`; restart log: `docker logs autoheal`.
 
 ### 6. Lampa on the TV says "parser not responding", even though the `:9117` page opens from a phone
 This is almost always one of two causes (the page opens from a phone because that's ordinary browser navigation, while Lampa makes background JS requests to which different security rules apply):

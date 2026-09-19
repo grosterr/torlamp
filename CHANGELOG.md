@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+- **TorrServer self-healing** — TorrServer can hit a Go `concurrent map read
+  and map write` fatal and hang instead of exiting, so the container stays
+  "Up" with a dead port 8090 and `restart: unless-stopped` never fires. It now
+  has a healthcheck on `/echo`, and a small `autoheal` service
+  (`willfarrell/autoheal:1.2.0`, only acts on containers labelled
+  `autoheal=true`) restarts it once it turns unhealthy — recovery in ~2 min
+  instead of a manual `docker restart`.
+
 ## v1.1
 
 Security & resource hardening plus a built-in update system — same stack,

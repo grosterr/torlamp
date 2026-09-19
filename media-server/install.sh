@@ -279,7 +279,7 @@ do_update() {
 
 is_installed() {
   [ -f .env ] && return 0
-  docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qE '^(torrserver|jackett|flaresolverr|warp)$' && return 0
+  docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qE '^(torrserver|jackett|flaresolverr|warp|autoheal)$' && return 0
   return 1
 }
 

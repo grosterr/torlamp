@@ -205,7 +205,7 @@ function Show-Menu {
 function Test-Installed {
     if (Test-Path .env) { return $true }
     $names = docker ps -a --format '{{.Names}}' 2>$null
-    return [bool]($names | Where-Object { $_ -in 'torrserver','jackett','flaresolverr','warp' })
+    return [bool]($names | Where-Object { $_ -in 'torrserver','jackett','flaresolverr','warp','autoheal' })
 }
 
 function Remove-Install { param([string[]]$DC)
