@@ -77,6 +77,11 @@ SETTINGS = plan.Settings(
 )
 
 HASH_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+# Harmless decoder chatter, printed (some at "error" level) for every frame of
+# Dolby Vision profile 7 sources: the enhancement layer is skipped on purpose.
+FFMPEG_NOISE = re.compile(
+    r"PPS changed between slices|undecodable NALU|Multiple Dolby Vision RPUs"
+    r"|Last message repeated")
 HOP_HEADERS = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
     "te", "trailers", "transfer-encoding", "upgrade", "content-length",
@@ -272,7 +277,7 @@ class Job:
         assert proc.stderr is not None
         async for raw in proc.stderr:
             line = raw.decode(errors="replace").rstrip()
-            if line:
+            if line and not FFMPEG_NOISE.search(line):
                 self.stderr_tail = (self.stderr_tail + [line])[-20:]
                 log.warning("ffmpeg %s/%s: %s", self.hash[:8], self.index, line)
         await proc.wait()
