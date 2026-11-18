@@ -337,9 +337,17 @@ class Job:
 class Jobs:
     def __init__(self) -> None:
         self.jobs: dict[tuple[str, int, int], Job] = {}
+        self._lock = asyncio.Lock()
 
     async def get(self, hash_: str, index: int, audio: int, info: plan.MediaInfo,
                   headers: dict) -> Job:
+        # Serialised: concurrent first requests must share one Job (and its
+        # lock), not each create their own and race to start ffmpeg.
+        async with self._lock:
+            return await self._get(hash_, index, audio, info, headers)
+
+    async def _get(self, hash_: str, index: int, audio: int, info: plan.MediaInfo,
+                   headers: dict) -> Job:
         key = (hash_.lower(), index, audio)
         job = self.jobs.get(key)
         if job:
@@ -417,6 +425,20 @@ def _cors(resp: web.StreamResponse) -> web.StreamResponse:
     return resp
 
 
+async def gst_preflight(request: web.Request) -> web.Response:
+    """CORS preflight for /gst/* (Lampa's WebView sends one when the request
+    carries headers such as TorrServer auth). TorrServer itself doesn't know
+    these paths, so answering here keeps the capability check from failing."""
+    resp = web.Response(status=204)
+    resp.headers["Access-Control-Allow-Origin"] = request.headers.get("Origin", "*")
+    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    resp.headers["Access-Control-Allow-Headers"] = request.headers.get(
+        "Access-Control-Request-Headers", "*")
+    resp.headers["Access-Control-Allow-Credentials"] = "true"
+    resp.headers["Access-Control-Max-Age"] = "86400"
+    return resp
+
+
 async def _info(request: web.Request, hash_: str, index: int) -> plan.MediaInfo:
     try:
         return await PROBES.get(hash_, index, auth_headers(request))
@@ -425,7 +447,8 @@ async def _info(request: web.Request, hash_: str, index: int) -> plan.MediaInfo:
         raise web.HTTPBadGateway(text=str(exc))
 
 
-async def gst_echo(_: web.Request) -> web.Response:
+async def gst_echo(request: web.Request) -> web.Response:
+    log.info("transcoding check (/gst/echo) from %s", request.remote)
     return _cors(web.json_response(
         {"gst": True, "server": "torlamp-transcoder", "version": VERSION,
          "hwaccel": SETTINGS.hwaccel}))
@@ -452,8 +475,11 @@ async def gst_master(request: web.Request) -> web.Response:
              info.video.bit_depth, " HDR" if info.video.is_hdr else "",
              "transcode" if plan.needs_gpu_work(info.video, SETTINGS) else "re-encode")
     job = await JOBS.get(hash_, index, audio, info, auth_headers(request))
-    if not job.running and not os.path.exists(job.seg_path(0)):
-        await job.start(0)  # warm up: the first segment is needed right away
+    # Lampa fetches master.m3u8 from several places at once (player, info
+    # panel, track list); the lock makes sure only one ffmpeg is warmed up.
+    async with job.lock:
+        if not job.running and not os.path.exists(job.seg_path(0)):
+            await job.start(0)  # warm up: the first segment is needed right away
     body = plan.master_playlist(info, SETTINGS, f"media.m3u8?{_query(index, audio)}")
     return _cors(web.Response(text=body, content_type="application/vnd.apple.mpegurl"))
 
@@ -538,6 +564,11 @@ async def status(_: web.Request) -> web.Response:
 async def proxy(request: web.Request) -> web.StreamResponse:
     """Pass any other request to TorrServer untouched (streamed both ways)."""
     session: ClientSession = request.app["client"]
+    if request.path.startswith(("/stream", "/play")) and ("play" in request.query or "preload" in request.query):
+        # Plain playback through this port means Lampa did NOT switch to
+        # transcoding (toggle off / check not done yet) — worth seeing in logs.
+        log.info("direct (not transcoded) %s %s from %s", request.path[:60],
+                 request.query.get("link", "")[:8], request.remote)
     headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS}
     headers["X-Forwarded-For"] = request.remote or ""
     body = await request.read() if request.can_read_body else None
@@ -559,8 +590,9 @@ async def proxy(request: web.Request) -> web.StreamResponse:
             await resp.write(chunk)
         await resp.write_eof()
         return resp
-    except (ConnectionResetError, asyncio.CancelledError):
-        raise
+    except ConnectionError:
+        # The player closed the connection (seek, stop, buffer full) — normal.
+        return resp
     finally:
         upstream.release()
 
@@ -587,6 +619,7 @@ async def on_cleanup(app: web.Application) -> None:
 
 def make_app() -> web.Application:
     app = web.Application(client_max_size=64 * 1024 * 1024)
+    app.router.add_route("OPTIONS", "/gst/{tail:.*}", gst_preflight)
     app.router.add_get("/gst/echo", gst_echo)
     app.router.add_get("/gst/remove", gst_remove)
     app.router.add_get("/gst/{hash}/probe", gst_probe)

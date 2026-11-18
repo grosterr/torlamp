@@ -335,7 +335,10 @@ def ffmpeg_command(
     gpu = s.hwaccel == "nvenc"
     hw_decode = gpu and v.codec in NVDEC_CODECS
 
-    cmd = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "warning",
+    # "error", not "warning": Dolby Vision profile 7 sources print a
+    # harmless "Skipping invalid undecodable NALU" for every enhancement-
+    # layer frame, which would flood the log.
+    cmd = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
            "-fflags", "+genpts"]
     if headers:
         cmd += ["-headers", headers]
