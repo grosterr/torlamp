@@ -205,7 +205,7 @@ function Show-Menu {
 function Test-Installed {
     if (Test-Path .env) { return $true }
     $names = docker ps -a --format '{{.Names}}' 2>$null
-    return [bool]($names | Where-Object { $_ -in 'torrserver','jackett','flaresolverr','warp','autoheal' })
+    return [bool]($names | Where-Object { $_ -in 'torrserver','jackett','flaresolverr','warp','autoheal','transcoder' })
 }
 
 function Remove-Install { param([string[]]$DC)
@@ -213,10 +213,30 @@ function Remove-Install { param([string[]]$DC)
     if ($confirm -ne 'delete') { Write-Host (L 'del_cancel') -ForegroundColor Cyan; return }
     Write-Host (L 'removing') -ForegroundColor Cyan
     foreach ($f in 'docker-compose.warp.yml','docker-compose.yml') {
-        & $DC[0] @($DC[1..($DC.Count-1)]) --profile flaresolverr -f $f down -v --remove-orphans *> $null
+        & $DC[0] @($DC[1..($DC.Count-1)]) --profile flaresolverr --profile transcoder -f $f down -v --remove-orphans *> $null
     }
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue jackett_config, torrserver_data, warp, .env, lampa_settings.txt, ..\lampa_settings.txt
     Write-Host ("  + " + (L 'removed')) -ForegroundColor Green
+}
+
+# NVIDIA GPU usable from containers? Runs nvidia-smi inside the freshly built
+# transcoder image with the same device request docker-compose.gpu.yml makes.
+function Test-DockerGpu {
+    docker run --rm --gpus 'all,"capabilities=compute,video,utility"' --entrypoint nvidia-smi torlamp-transcoder:local -L *> $null
+    return $LASTEXITCODE -eq 0
+}
+
+# First free TCP port from $Start (a port held by our own transcoder counts as free).
+function Get-FreePort { param([int]$Start)
+    $own = @()
+    try { $own = @(docker port transcoder 2>$null | ForEach-Object { ($_ -split ':')[-1] }) } catch {}
+    for ($p = $Start; $p -lt $Start + 20; $p++) {
+        if ($own -contains "$p") { return $p }
+        $busy = $false
+        try { $busy = [bool](Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction Stop) } catch {}
+        if (-not $busy) { return $p }
+    }
+    return $Start
 }
 
 # --- Localization -----------------------------------------------------------
@@ -243,6 +263,11 @@ $MSG = @{
     paste='(paste it into Lampa -> Parser/Jackett)'; ipon='IP hiding : ON'; reminder='Reminder: for WAN access, forward TCP+UDP port 42116 on your router.'
     tagline='Fuel for your Lampa - a light local media server'; ip_select='Select network adapter / IP for Lampa'
     saved_info='Access details saved to: lampa_settings.txt'
+    tc_item='Transcoder: 4K/HDR -> 1080p on the fly for weak TVs / Android sticks (NVIDIA GPU or CPU)'
+    tc_build='Building the transcoder image (first time: a few minutes)...'; tc_gpu='Transcoder: NVIDIA GPU found - encoding on NVENC.'
+    tc_nogpu='Transcoder: no NVIDIA GPU in Docker - encoding on the CPU (fine for 1080p, slow for 4K).'
+    tc_port='Port {0} is busy - the transcoder uses {1}.'; tc_label='Transcoder'
+    tc_hint="(only on the weak TV: Lampa -> TorrServer -> extra link = this address, 'Use link' = 'Additional', then switch on 'Transcoding')"
   }
   uk = @{
     lang_title='Language / Мова / Язык'; installed_title='Медіасервер уже встановлено в цій папці'
@@ -266,6 +291,11 @@ $MSG = @{
     paste='(вставте в Lampa -> Парсер/Jackett)'; ipon='Приховування IP: УВІМК'; reminder='Нагадування: для доступу з інтернету пробросьте TCP+UDP порт 42116 на роутері.'
     tagline='Живлення для вашої Lampa - легкий локальний медіасервер'; ip_select='Виберіть мережевий адаптер / IP для Lampa'
     saved_info='Адреси, ключі та інструкцію збережено у файл: lampa_settings.txt'
+    tc_item='Транскодер: 4K/HDR -> 1080p на льоту для слабких ТВ / Android-приставок (NVIDIA GPU або CPU)'
+    tc_build='Збірка образу транскодера (уперше - кілька хвилин)...'; tc_gpu='Транскодер: знайдено NVIDIA GPU - кодування на NVENC.'
+    tc_nogpu='Транскодер: NVIDIA GPU у Docker немає - кодування на CPU (для 1080p ок, для 4K повільно).'
+    tc_port='Порт {0} зайнятий - транскодер працюватиме на {1}.'; tc_label='Транскодер'
+    tc_hint="(лише на слабкому ТВ: Lampa -> TorrServer -> додаткове посилання = ця адреса, 'Використовувати посилання' = 'Додаткове', далі увімкніть 'Перекодування')"
   }
   ru = @{
     lang_title='Language / Мова / Язык'; installed_title='Медиасервер уже установлен в этой папке'
@@ -289,6 +319,11 @@ $MSG = @{
     paste='(вставьте в Lampa -> Парсер/Jackett)'; ipon='Скрытие IP: ВКЛ'; reminder='Напоминание: для доступа из интернета пробросьте TCP+UDP порт 42116 на роутере.'
     tagline='Топливо для вашей Lampa - лёгкий локальный медиасервер'; ip_select='Выберите сетевой адаптер / IP для Lampa'
     saved_info='Адреса, ключи и инструкция сохранены в файл: lampa_settings.txt'
+    tc_item='Транскодер: 4K/HDR -> 1080p на лету для слабых ТВ / Android-приставок (NVIDIA GPU или CPU)'
+    tc_build='Сборка образа транскодера (впервые - несколько минут)...'; tc_gpu='Транскодер: найден NVIDIA GPU - кодирование на NVENC.'
+    tc_nogpu='Транскодер: NVIDIA GPU в Docker нет - кодирование на CPU (для 1080p ок, для 4K медленно).'
+    tc_port='Порт {0} занят - транскодер будет на {1}.'; tc_label='Транскодер'
+    tc_hint="(только на слабом ТВ: Lampa -> TorrServer -> дополнительная ссылка = этот адрес, 'Использовать ссылку' = 'Дополнительная', затем включите 'Транскодирование')"
   }
 }
 function L([string]$k) { $t = $MSG[$script:Lang]; if ($t.ContainsKey($k)) { $t[$k] } else { $MSG.en[$k] } }
@@ -361,6 +396,7 @@ if (Test-Installed) {
 
 $wantWarp = $false
 $wantSolverr = $true
+$wantTranscoder = $false
 if ($mode -eq 'install') {
     Clear-Host
     Write-Host (L 'cl_title') -ForegroundColor Cyan
@@ -368,6 +404,8 @@ if ($mode -eq 'install') {
     $wantSolverr = -not ($a -match '^(n|н)')
     $a = Read-Host ((L 'warp_item') + "? [y/N]")
     if ($a -match '^(y|т|д)') { $wantWarp = $true }
+    $a = Read-Host ((L 'tc_item') + "? [y/N]")
+    if ($a -match '^(y|т|д)') { $wantTranscoder = $true }
     if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
     if ($wantWarp) {
@@ -390,6 +428,8 @@ if ($mode -eq 'install') {
     # Keep the recorded FlareSolverr choice; old installs (no key in .env)
     # always had it, so default to on.
     $wantSolverr = (Get-EnvValue .env 'ENABLE_FLARESOLVERR') -ne '0'
+    $wantTranscoder = ((Get-EnvValue .env 'ENABLE_TRANSCODER') -eq '1') -or
+                      ((docker ps -a --format '{{.Names}}' 2>$null) -contains 'transcoder')
     # If we want WARP but the key is missing — generate it now (same as fresh install)
     if ($wantWarp -and -not $warpInEnv) {
         Write-Host "`n$(L 'warp_gen')" -ForegroundColor Cyan
@@ -405,6 +445,7 @@ if ($mode -eq 'install') {
 }
 # Persist the FlareSolverr choice so repair re-runs keep it.
 Set-EnvValue .env 'ENABLE_FLARESOLVERR' $(if ($wantSolverr) { '1' } else { '0' })
+Set-EnvValue .env 'ENABLE_TRANSCODER' $(if ($wantTranscoder) { '1' } else { '0' })
 
 # --- Banner -----------------------------------------------------------------
 Write-Host "`n  T O R L A M P" -ForegroundColor Cyan
@@ -412,21 +453,46 @@ Write-Host "  $(L 'tagline')" -ForegroundColor DarkGray
 
 # --- Bring up the stack -----------------------------------------------------
 $composeFile = if ($wantWarp) { 'docker-compose.warp.yml' } else { 'docker-compose.yml' }
+$fileArgs = @('-f', $composeFile)
 $profileArgs = @()
 if ($wantSolverr) { $profileArgs = @('--profile','flaresolverr') }
 else {
     # Choice switched to off — drop a container left from an earlier install.
     docker rm -f flaresolverr *> $null
 }
+$tcPort = 0
+if ($wantTranscoder) {
+    $profileArgs += @('--profile','transcoder')
+    $wantPort = 8091
+    [int]::TryParse((Get-EnvValue .env 'TRANSCODER_PORT'), [ref]$wantPort) *> $null
+    if (-not $wantPort) { $wantPort = 8091 }
+    $tcPort = Get-FreePort -Start $wantPort
+    if ($tcPort -ne $wantPort) { Write-Host ((L 'tc_port') -f $wantPort, $tcPort) -ForegroundColor Yellow }
+    Set-EnvValue .env 'TRANSCODER_PORT' "$tcPort"
+    # Build first so the GPU check can run inside the real image.
+    Write-Host "`n$(L 'tc_build')" -ForegroundColor Cyan
+    & $DC[0] @($DC[1..($DC.Count-1)]) @profileArgs @fileArgs build transcoder
+    if (Test-DockerGpu) {
+        $fileArgs += @('-f', 'docker-compose.gpu.yml')
+        Set-EnvValue .env 'TRANSCODER_GPU' '1'
+        Write-Host "  + $(L 'tc_gpu')" -ForegroundColor Green
+    } else {
+        Set-EnvValue .env 'TRANSCODER_GPU' '0'
+        Write-Warning (L 'tc_nogpu')
+    }
+} else {
+    # Choice switched to off — drop a container left from an earlier install.
+    docker rm -f transcoder *> $null
+}
 # After an update: refresh images (new pinned tags + :latest ones). Soft —
 # an offline pull just keeps the current images.
 if ($script:DoPull) {
     Write-Host "`n$(L 'pulling')" -ForegroundColor Cyan
-    & $DC[0] @($DC[1..($DC.Count-1)]) @profileArgs -f $composeFile pull
+    & $DC[0] @($DC[1..($DC.Count-1)]) @profileArgs @fileArgs pull --ignore-buildable
     Remove-Item Env:TORLAMP_PULL -ErrorAction SilentlyContinue
 }
 Write-Host ("`n" + ((L 'starting') -f $composeFile)) -ForegroundColor Cyan
-& $DC[0] @($DC[1..($DC.Count-1)]) @profileArgs -f $composeFile up -d
+& $DC[0] @($DC[1..($DC.Count-1)]) @profileArgs @fileArgs up -d
 
 # --- Configure (auto API key, CORS, FlareSolverr, TorrServer tuning) --------
 Write-Host "`n$(L 'configuring')" -ForegroundColor Cyan
@@ -478,6 +544,10 @@ if ($apiKey) {
     Write-Host "  $(L 'apilabel')   : $apiKey" -ForegroundColor Green
     Write-Host "  $(L 'paste')" -ForegroundColor DarkGray
 }
+if ($tcPort) {
+    Write-Host ("  {0,-11}: http://$lan`:$tcPort" -f (L 'tc_label')) -ForegroundColor Green
+    Write-Host "  $(L 'tc_hint')" -ForegroundColor DarkGray
+}
 if ($wantWarp) {
     Write-Host "  $(L 'ipon') - docker exec warp wget -qO- https://api.ipify.org" -ForegroundColor Green
 }
@@ -501,6 +571,18 @@ Lampa Setup / Налаштування в Lampa:
 5. Адрес TorrServer        : http://$lan`:8090
 ==================================================
 "@
+if ($tcPort) {
+    $settingsText += @"
+
+Transcoder (4K/HDR -> 1080p) : http://$lan`:$tcPort
+Only on the weak TV / stick — Тільки на слабкому ТВ / приставці:
+1. Lampa -> Настройки -> TorrServer -> Додаткове посилання : http://$lan`:$tcPort
+2. "Використовувати посилання" = "Додаткове посилання" / "Use link" = "Additional link"
+3. Увімкнути "Перекодування" / "Transcoding"
+Phones / PC keep http://$lan`:8090 — Телефони / ПК лишаються на :8090
+==================================================
+"@
+}
 try {
     $outLocal = Join-Path $PSScriptRoot 'lampa_settings.txt'
     $outRoot  = Join-Path (Split-Path $PSScriptRoot -Parent) 'lampa_settings.txt'

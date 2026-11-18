@@ -1,0 +1,20 @@
+# ============================================================================
+#  NVIDIA GPU for the transcoder (overlay — use together with the main file):
+#     docker compose -f docker-compose.yml     -f docker-compose.gpu.yml --profile transcoder up -d
+#     docker compose -f docker-compose.warp.yml -f docker-compose.gpu.yml --profile transcoder up -d
+#  The installer adds it automatically when an NVIDIA GPU is usable in Docker.
+#
+#  Needs the NVIDIA driver (Windows: Docker Desktop + WSL2 has GPU support
+#  built in; Linux: nvidia-container-toolkit). "video" is the capability that
+#  mounts libnvidia-encode / NVDEC into the container.
+# ============================================================================
+
+services:
+  transcoder:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, video, utility]

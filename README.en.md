@@ -31,6 +31,10 @@ This stack is deployed in an isolated environment using **Docker Compose** and c
    - Jackett contacts it automatically for problematic trackers; the address is set in `configure.ps1` / `.env` (`JACKETT_FLARESOLVERR_URL`).
    - It is the heaviest component of the stack (a headless browser, ~0.5 GB RAM), so the installer asks whether to enable it (`ENABLE_FLARESOLVERR` in `.env`). On weak hardware you can turn it off — you only lose Cloudflare-protected trackers.
 
+4. **Transcoder** (port `8091`) — *optional, off by default*
+   - **Purpose:** converts 4K / HDR / HEVC to 1080p SDR H.264 on the fly for weak players (old Smart TVs, cheap 1080p Android sticks). Runs on an NVIDIA GPU (NVENC), or on the CPU without one.
+   - Applies **only to the device** where Lampa's "Transcoding" toggle is on; phones and PCs keep getting the original file. Details: [Transcoder](#-transcoder-4khdr--1080p-for-weak-tvs).
+
 ---
 
 ## 🛠 How to run (Installation)
@@ -207,6 +211,29 @@ If you're behind a "gray" IP (CGNAT) or just want peers to see an IP other than 
 **Disable the tunnel:** just run the plain stack — `docker compose up -d` (`docker-compose.yml` is already WARP-free and TorrServer publishes its ports directly). WARP is enabled only via the separate `docker-compose.warp.yml` file.
 
 > The `warp/` folder (contains account keys) and `.env` are in `.gitignore` and don't go into git.
+
+---
+
+## 🎞 Transcoder: 4K/HDR → 1080p for weak TVs
+
+Cheap Android sticks (Mecool KD5, Mi TV Stick, …) and old Smart TVs only decode up to 1080p, can't do HDR and choke on 4K remuxes over Wi-Fi. The transcoder takes the 4K file from TorrServer, scales it to 1080p on the PC's GPU, tone-maps HDR to normal colours and hands the stick a light H.264 + AAC stream.
+
+**How it works.** The transcoder sits *in front of* TorrServer on its own port (`8091`, or the next free one) and implements the same GStreamer transcoding API Lampa already knows how to use (`/gst/...`). Every other request is passed to TorrServer unchanged, so it is a complete TorrServer address — just with transcoding.
+
+**Turning it on:**
+1. Run the installer and accept "Transcoder" (or REPAIR with `ENABLE_TRANSCODER=1` in `.env`). It detects an NVIDIA GPU and a free port by itself and writes the address to `lampa_settings.txt`.
+2. **Only on the weak TV / stick**, in Lampa: *Settings → TorrServer* → *Additional link* = `http://<PC-IP>:8091` → *"Use link"* = *"Additional link"* → enable **"Transcoding"** (the toggle appears once Lampa sees the transcoder).
+3. Phones and PCs stay on `http://<PC-IP>:8090` and never get transcoded. To watch the original on the TV, just switch the toggle off.
+
+**What happens to the video:** 4K → 1080p (aspect kept, never upscaled), HDR10 / HLG / Dolby Vision → SDR (`tonemap_cuda`, BT.2390 curve), interlaced video is deinterlaced, audio → AAC (stereo or 5.1). Seeking works: the stream is cut into 6-second HLS segments and ffmpeg restarts at the right one when you jump. The audio track is picked in Lampa's player (the video restarts at the same position).
+
+**Load** (RTX 3060, 4K HDR HEVC → 1080p H.264): encoding runs at ~5.5× real time, and ffmpeg is paused once it is ~12 segments ahead. On average that's ~15–20 % of the NVENC block, a few percent of the CUDA cores and ~1 GB of VRAM; the CPU barely works. NVENC/NVDEC are separate hardware blocks, so games are hardly affected. With nothing playing the load is zero: ffmpeg starts only on request and stops after 90 s idle.
+
+**Without an NVIDIA GPU** the transcoder encodes on the CPU (libx264): 1080p HEVC → H.264 is fine on any modern CPU, 4K needs a strong one.
+
+**Settings** (`.env`, then REPAIR): `TRANSCODE_MAX_HEIGHT` (1080 / 720), `TRANSCODE_MAX_BITRATE` (kbit/s, default 25000; ~12000 for 2.4 GHz Wi-Fi), `TRANSCODE_VIDEO_QUALITY` (NVENC CQ, 18–25), `TRANSCODE_AUDIO_CHANNELS` (2 or 6), `TRANSCODER_PORT`.
+
+**Limitations:** embedded subtitles are not burned into the transcoded stream (Lampa fetches them separately when TorrServer serves them); external audio tracks (separate files in the torrent) are not mixed in yet. Status: `http://<PC-IP>:8091/transcoder/status`, logs: `docker logs -f transcoder`.
 
 ---
 

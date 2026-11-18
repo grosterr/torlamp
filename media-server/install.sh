@@ -80,6 +80,13 @@ declare -A T_en=(
   [lang_prompt]="Language: [1] English  [2] Українська  [3] Русский"
   [tagline]="Fuel for your Lampa — a light local media server" [ip_select]="Select IP address for Lampa:"
   [saved_info]="Access details saved to: lampa_settings.txt"
+  [tc_item]="Transcoder: 4K/HDR -> 1080p for weak TVs (GPU/CPU)"
+  [ask_tc]="Enable the transcoder (4K/HDR -> 1080p on the fly for weak TVs / Android sticks)? [y/N] "
+  [tc_build]="Building the transcoder image (first time: a few minutes)..."
+  [tc_gpu]="Transcoder: NVIDIA GPU found - encoding on NVENC."
+  [tc_nogpu]="Transcoder: no NVIDIA GPU in Docker - encoding on the CPU (fine for 1080p, slow for 4K)."
+  [tc_port]="Port %s is busy - the transcoder uses %s." [tc_label]="Transcoder"
+  [tc_hint]="(only on the weak TV: Lampa -> TorrServer -> extra link = this address, 'Use link' = 'Additional', then switch on 'Transcoding')"
 )
 # shellcheck disable=SC2034
 declare -A T_uk=(
@@ -116,6 +123,13 @@ declare -A T_uk=(
   [lang_prompt]="Мова: [1] English  [2] Українська  [3] Русский"
   [tagline]="Живлення для вашої Lampa — легкий локальний медіасервер" [ip_select]="Виберіть IP-адресу для Lampa:"
   [saved_info]="Адреси, ключі та інструкцію збережено у файл: lampa_settings.txt"
+  [tc_item]="Транскодер: 4K/HDR -> 1080p для слабких ТВ (GPU/CPU)"
+  [ask_tc]="Увімкнути транскодер (4K/HDR -> 1080p на льоту для слабких ТВ / Android-приставок)? [y/N] "
+  [tc_build]="Збірка образу транскодера (уперше - кілька хвилин)..."
+  [tc_gpu]="Транскодер: знайдено NVIDIA GPU - кодування на NVENC."
+  [tc_nogpu]="Транскодер: NVIDIA GPU у Docker немає - кодування на CPU (для 1080p ок, для 4K повільно)."
+  [tc_port]="Порт %s зайнятий - транскодер працюватиме на %s." [tc_label]="Транскодер"
+  [tc_hint]="(лише на слабкому ТВ: Lampa -> TorrServer -> додаткове посилання = ця адреса, 'Використовувати посилання' = 'Додаткове', далі увімкніть 'Перекодування')"
 )
 # shellcheck disable=SC2034
 declare -A T_ru=(
@@ -152,6 +166,13 @@ declare -A T_ru=(
   [lang_prompt]="Язык: [1] English  [2] Українська  [3] Русский"
   [tagline]="Топливо для вашей Lampa — лёгкий локальный медиасервер" [ip_select]="Выберите IP-адрес для Lampa:"
   [saved_info]="Адреса, ключи и инструкция сохранены в файл: lampa_settings.txt"
+  [tc_item]="Транскодер: 4K/HDR -> 1080p для слабых ТВ (GPU/CPU)"
+  [ask_tc]="Включить транскодер (4K/HDR -> 1080p на лету для слабых ТВ / Android-приставок)? [y/N] "
+  [tc_build]="Сборка образа транскодера (впервые - несколько минут)..."
+  [tc_gpu]="Транскодер: найден NVIDIA GPU - кодирование на NVENC."
+  [tc_nogpu]="Транскодер: NVIDIA GPU в Docker нет - кодирование на CPU (для 1080p ок, для 4K медленно)."
+  [tc_port]="Порт %s занят - транскодер будет на %s." [tc_label]="Транскодер"
+  [tc_hint]="(только на слабом ТВ: Lampa -> TorrServer -> дополнительная ссылка = этот адрес, 'Использовать ссылку' = 'Дополнительная', затем включите 'Транскодирование')"
 )
 t() { local k="$1"; local -n tbl="T_$L"; printf '%s' "${tbl[$k]:-${T_en[$k]}}"; }
 
@@ -190,6 +211,8 @@ fi
 WANT_WARP="${WANT_WARP:-0}"
 # FlareSolverr choice: empty = not decided yet (prompt / .env / default 1).
 WANT_SOLVERR="${WANT_SOLVERR:-}"
+# Transcoder choice: empty = not decided yet (prompt / .env / default 0).
+WANT_TRANSCODER="${WANT_TRANSCODER:-}"
 
 get_env() { [ -f .env ] && grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 
@@ -279,7 +302,7 @@ do_update() {
 
 is_installed() {
   [ -f .env ] && return 0
-  docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qE '^(torrserver|jackett|flaresolverr|warp|autoheal)$' && return 0
+  docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qE '^(torrserver|jackett|flaresolverr|warp|autoheal|transcoder)$' && return 0
   return 1
 }
 
@@ -292,7 +315,7 @@ do_delete() {
   fi
   say "$(t removing)"
   for f in docker-compose.warp.yml docker-compose.yml; do
-    "${DC[@]}" --profile flaresolverr -f "$f" down -v --remove-orphans >/dev/null 2>&1 || true
+    "${DC[@]}" --profile flaresolverr --profile transcoder -f "$f" down -v --remove-orphans >/dev/null 2>&1 || true
   done
   rm -rf jackett_config torrserver_data warp .env lampa_settings.txt ../lampa_settings.txt
   ok "$(t removed)"
@@ -349,6 +372,10 @@ if is_installed; then
             if [ -z "$WANT_SOLVERR" ]; then
               WANT_SOLVERR=$(get_env ENABLE_FLARESOLVERR)
             fi
+            if [ -z "$WANT_TRANSCODER" ]; then
+              WANT_TRANSCODER=$(get_env ENABLE_TRANSCODER)
+              docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx transcoder && WANT_TRANSCODER=1
+            fi
             [ -f .env ] || cp .env.example .env ;;
     *)      MODE=repair ;;
   esac
@@ -373,16 +400,20 @@ if [ "$MODE" = install ]; then
   if [ "$NONINTERACTIVE" = "1" ]; then
     :
   elif [ "$USE_WHIPTAIL" -eq 1 ]; then
-    chosen=$(whiptail --title "Torlamp" --checklist "$(t cl_title)" 14 70 2 \
+    chosen=$(whiptail --title "Torlamp" --checklist "$(t cl_title)" 15 70 3 \
       solverr "$(t solverr_item)" ON \
-      warp "$(t warp_item)" OFF 3>&1 1>&2 2>&3) || die "Cancelled."
-    WANT_SOLVERR=0
+      warp "$(t warp_item)" OFF \
+      transcoder "$(t tc_item)" OFF 3>&1 1>&2 2>&3) || die "Cancelled."
+    WANT_SOLVERR=0; WANT_TRANSCODER=0
     [[ "$chosen" == *solverr* ]] && WANT_SOLVERR=1
     [[ "$chosen" == *warp* ]] && WANT_WARP=1
+    [[ "$chosen" == *transcoder* ]] && WANT_TRANSCODER=1
   else
     read -r -p "$(t ask_solverr)" a
     case "${a,,}" in n*|н*) WANT_SOLVERR=0;; *) WANT_SOLVERR=1;; esac
     read -r -p "$(t ask_warp)" a; [[ "${a,,}" == y* ]] && WANT_WARP=1
+    read -r -p "$(t ask_tc)" a
+    case "${a,,}" in y*|т*|д*) WANT_TRANSCODER=1;; *) WANT_TRANSCODER=0;; esac
   fi
 
   # WARP profile
@@ -409,18 +440,58 @@ fi
 # Persist the FlareSolverr choice (default: on) so repair re-runs keep it,
 # and keep secrets in .env readable by the owner only.
 [ -n "$WANT_SOLVERR" ] || WANT_SOLVERR=1
+[ -n "$WANT_TRANSCODER" ] || WANT_TRANSCODER=0
 [ -f .env ] || cp .env.example .env
-"${HELPER[@]}" render-env .env .env --set "ENABLE_FLARESOLVERR=${WANT_SOLVERR}"
+"${HELPER[@]}" render-env .env .env --set "ENABLE_FLARESOLVERR=${WANT_SOLVERR}" \
+  --set "ENABLE_TRANSCODER=${WANT_TRANSCODER}"
 chmod 600 .env 2>/dev/null || true
 
 # --- Bring up the stack -----------------------------------------------------
 [ "$WANT_WARP" -eq 1 ] && COMPOSE_FILE="docker-compose.warp.yml"
+FILE_ARGS=(-f "$COMPOSE_FILE")
 PROFILE_ARGS=()
 if [ "$WANT_SOLVERR" = "1" ]; then
   PROFILE_ARGS=(--profile flaresolverr)
 else
   # Choice switched to off — drop a container left from an earlier install.
   docker rm -f flaresolverr >/dev/null 2>&1 || true
+fi
+# First free TCP port from $1 (a port our own transcoder holds counts as free).
+free_port() {
+  local p own
+  own=$(docker port transcoder 2>/dev/null | awk -F: '{print $NF}' | sort -u)
+  for p in $(seq "$1" $(( $1 + 19 ))); do
+    if printf '%s\n' "$own" | grep -qx "$p"; then echo "$p"; return; fi
+    if python3 -c "import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('0.0.0.0', int(sys.argv[1])))" "$p" 2>/dev/null; then
+      echo "$p"; return
+    fi
+  done
+  echo "$1"
+}
+TC_PORT=""
+if [ "$WANT_TRANSCODER" = "1" ]; then
+  PROFILE_ARGS+=(--profile transcoder)
+  want_port=$(get_env TRANSCODER_PORT); [[ "$want_port" =~ ^[0-9]+$ ]] || want_port=8091
+  TC_PORT=$(free_port "$want_port")
+  if [ "$TC_PORT" != "$want_port" ]; then
+    m="$(t tc_port)"; m="${m/\%s/$want_port}"; warn "${m/\%s/$TC_PORT}"
+  fi
+  "${HELPER[@]}" render-env .env .env --set "TRANSCODER_PORT=${TC_PORT}"
+  # Build first so the GPU check can run inside the real image.
+  say "$(t tc_build)"
+  "${DC[@]}" "${PROFILE_ARGS[@]}" "${FILE_ARGS[@]}" build transcoder
+  if docker run --rm --gpus 'all,"capabilities=compute,video,utility"' \
+      --entrypoint nvidia-smi torlamp-transcoder:local -L >/dev/null 2>&1; then
+    FILE_ARGS+=(-f docker-compose.gpu.yml)
+    "${HELPER[@]}" render-env .env .env --set "TRANSCODER_GPU=1"
+    ok "$(t tc_gpu)"
+  else
+    "${HELPER[@]}" render-env .env .env --set "TRANSCODER_GPU=0"
+    warn "$(t tc_nogpu)"
+  fi
+else
+  # Choice switched to off — drop a container left from an earlier install.
+  docker rm -f transcoder >/dev/null 2>&1 || true
 fi
 # linuxserver/jackett writes its config as PUID:PGID. Match the current user so
 # this script can rewrite ServerConfig.json afterward (enable CORS, read key).
@@ -429,10 +500,10 @@ export PUID="${PUID:-$(id -u)}" PGID="${PGID:-$(id -g)}"
 # offline pull just keeps the current images.
 if [ "${PULL_IMAGES:-0}" = "1" ]; then
   say "$(t pulling)"
-  "${DC[@]}" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} -f "$COMPOSE_FILE" pull || true
+  "${DC[@]}" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "${FILE_ARGS[@]}" pull --ignore-buildable || true
 fi
 start_msg="$(t starting)"; say "${start_msg/\%s/$COMPOSE_FILE}"
-"${DC[@]}" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} -f "$COMPOSE_FILE" up -d
+"${DC[@]}" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "${FILE_ARGS[@]}" up -d
 
 # --- Wait for Jackett, read API key, enable CORS, link FlareSolverr ---------
 say "$(t waiting)"
@@ -517,6 +588,10 @@ printf '  %sTorrServer:%s http://%s:8090\n' "$C_GREEN" "$C_OFF" "$LAN_IP"
 printf '  %sJackett   :%s http://%s:9117\n' "$C_GREEN" "$C_OFF" "$LAN_IP"
 [ -n "${APIKEY:-}" ] && printf '  %s%s   :%s %s\n%s  %s%s\n' \
   "$C_GREEN" "$(t apilabel)" "$C_OFF" "$APIKEY" "$C_DIM" "$(t paste)" "$C_OFF"
+if [ -n "$TC_PORT" ]; then
+  printf '  %s%-10s:%s http://%s:%s\n' "$C_GREEN" "$(t tc_label)" "$C_OFF" "$LAN_IP" "$TC_PORT"
+  printf '%s  %s%s\n' "$C_DIM" "$(t tc_hint)" "$C_OFF"
+fi
 [ "$WANT_WARP" -eq 1 ] && printf '  %s%s%s\n' "$C_GREEN" "$(t ipon)" "$C_OFF"
 printf '%s  %s%s\n' "$C_DIM" "$(t reminder)" "$C_OFF"
 
@@ -538,6 +613,18 @@ Lampa Setup / Налаштування в Lampa:
 5. Адрес TorrServer        : http://${LAN_IP}:8090
 ==================================================
 EOF
+if [ -n "$TC_PORT" ]; then
+  cat <<EOF >> "$SCRIPT_DIR/lampa_settings.txt"
+
+Transcoder (4K/HDR -> 1080p) : http://${LAN_IP}:${TC_PORT}
+Only on the weak TV / stick — Тільки на слабкому ТВ / приставці:
+1. Lampa -> Настройки -> TorrServer -> Додаткове посилання : http://${LAN_IP}:${TC_PORT}
+2. "Використовувати посилання" = "Додаткове посилання" / "Use link" = "Additional link"
+3. Увімкнути "Перекодування" / "Transcoding"
+Phones / PC keep http://${LAN_IP}:8090 — Телефони / ПК лишаються на :8090
+==================================================
+EOF
+fi
 cp "$SCRIPT_DIR/lampa_settings.txt" "$SCRIPT_DIR/../lampa_settings.txt" 2>/dev/null || true
 # The file holds the API key — owner-only, like .env.
 chmod 600 "$SCRIPT_DIR/lampa_settings.txt" "$SCRIPT_DIR/../lampa_settings.txt" 2>/dev/null || true

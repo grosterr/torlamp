@@ -3,6 +3,22 @@
 ## Unreleased
 
 ### Changes
+- **Transcoder for weak TVs (optional)** — new `transcoder` service (compose
+  profile `transcoder`, port `8091` or the next free one) that sits in front
+  of TorrServer and converts 4K / HDR / HEVC to 1080p SDR H.264 + AAC HLS on
+  the fly: NVDEC → `scale_cuda` → `tonemap_cuda` (HDR10 / HLG / Dolby Vision)
+  → NVENC on an NVIDIA GPU (~5.5× real time on an RTX 3060), libx264 on the
+  CPU otherwise. It implements the TorrServer GStreamer API that Lampa already
+  uses (`/gst/echo`, `/gst/{hash}/probe`, `master.m3u8`, `heartbeat`,
+  `remove`), so it is enabled per device with Lampa's own *Settings →
+  TorrServer → Transcoding* toggle — phones and PCs keep the original stream.
+  Seeking restarts ffmpeg at the right 6 s segment, audio tracks are switched
+  from the player, ffmpeg is paused when far enough ahead and stopped when
+  idle, segments live in a size-capped tmpfs. The installers ask for it,
+  build the image, detect an NVIDIA GPU (adds `docker-compose.gpu.yml`) and
+  record the address in `lampa_settings.txt`. Tunables in `.env`
+  (`TRANSCODE_MAX_HEIGHT`, `TRANSCODE_MAX_BITRATE`, `TRANSCODE_VIDEO_QUALITY`,
+  `TRANSCODE_AUDIO_CHANNELS`, `TRANSCODER_PORT`).
 - **TorrServer self-healing** — TorrServer can hit a Go `concurrent map read
   and map write` fatal and hang instead of exiting, so the container stays
   "Up" with a dead port 8090 and `restart: unless-stopped` never fires. It now

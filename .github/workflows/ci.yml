@@ -23,6 +23,7 @@ jobs:
         run: |
           python3 -m py_compile media-server/lib/setup_helpers.py
           python3 media-server/lib/setup_helpers.py --help > /dev/null
+          python3 -m py_compile media-server/transcoder/transcode_plan.py media-server/transcoder/torlamp_transcoder.py
 
       - name: PSScriptAnalyzer (errors only)
         shell: pwsh
@@ -58,6 +59,33 @@ jobs:
           WARP_PRIVATE_KEY: dummy
           WARP_ADDRESS_V4: 172.16.0.2/32
         run: docker compose -f docker-compose.warp.yml config > /dev/null
+      - name: Transcoder profile + GPU overlay
+        working-directory: media-server
+        env:
+          WARP_PRIVATE_KEY: dummy
+          WARP_ADDRESS_V4: 172.16.0.2/32
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile transcoder config > /dev/null
+          docker compose -f docker-compose.warp.yml -f docker-compose.gpu.yml --profile transcoder config > /dev/null
+
+  transcoder-image:
+    name: Transcoder image builds and serves the gst API (CPU)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t torlamp-transcoder:ci media-server/transcoder
+      - name: Smoke test (no GPU -> libx264 fallback)
+        run: |
+          set -euo pipefail
+          docker run -d --name tc -p 8091:8091 -e TORRSERVER_URL=http://127.0.0.1:9 torlamp-transcoder:ci
+          for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:8091/transcoder/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8091/gst/echo | grep -q '"gst": true'
+          curl -fsS http://127.0.0.1:8091/transcoder/health | grep -q '"hwaccel": "cpu"'
+          docker exec tc ffmpeg -hide_banner -filters | grep -q tonemap_cuda
+      - name: Logs
+        if: always()
+        run: docker logs tc || true
 
   integration:
     name: End-to-end core stack (non-interactive install.sh)

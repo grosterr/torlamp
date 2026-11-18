@@ -108,3 +108,35 @@ services:
       - TZ=Europe/Kyiv
     mem_limit: 1g
     restart: unless-stopped
+
+  # Optional (compose profile "transcoder"): TorrServer front-end on :8091
+  # that turns 4K / HDR / HEVC into 1080p SDR H.264 HLS on the fly for weak
+  # players (old TVs, cheap Android sticks). Lampa uses it through its built-in
+  # Settings -> TorrServer -> "Transcoding" toggle, so only the device where
+  # that toggle is on gets transcoded video; everything else on this port is
+  # passed to TorrServer unchanged. Encodes on the CPU (libx264) by default;
+  # add docker-compose.gpu.yml (the installer does it when it finds an NVIDIA
+  # GPU) to use NVDEC/NVENC instead.
+  transcoder:
+    build: ./transcoder
+    image: torlamp-transcoder:local
+    container_name: transcoder
+    profiles: ["transcoder"]
+    ports:
+      - "${TRANSCODER_PORT:-8091}:8091"
+    environment:
+      - TORRSERVER_URL=http://warp:8090
+      - TRANSCODE_HWACCEL=${TRANSCODE_HWACCEL:-auto}
+      - TRANSCODE_MAX_HEIGHT=${TRANSCODE_MAX_HEIGHT:-1080}
+      - TRANSCODE_MAX_BITRATE=${TRANSCODE_MAX_BITRATE:-25000}
+      - TRANSCODE_VIDEO_QUALITY=${TRANSCODE_VIDEO_QUALITY:-21}
+      - TRANSCODE_AUDIO_CHANNELS=${TRANSCODE_AUDIO_CHANNELS:-2}
+      - TZ=Europe/Kyiv
+    # Segments live in RAM and are deleted as the player moves on; ffmpeg is
+    # paused when it gets far enough ahead, so this cap is never reached in
+    # normal use.
+    tmpfs:
+      - /transcode:size=1536m
+    depends_on:
+      - warp
+    restart: unless-stopped
