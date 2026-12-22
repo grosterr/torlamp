@@ -22,10 +22,15 @@ services:
       - NET_ADMIN
     devices:
       - /dev/net/tun:/dev/net/tun
+    # TorrServer shares this container's network, where Docker's service names
+    # don't resolve. Map "jackett" to the host, which publishes Jackett's port,
+    # so the .torrent links Jackett hands out (http://jackett:9117/dl/...) work.
+    extra_hosts:
+      - "jackett:host-gateway"
     ports:
       - "8090:8090"           # TorrServer web UI / API (through the tunnel)
-      - "42116:42116/tcp"     # BitTorrent peers (incoming)
-      - "42116:42116/udp"     # uTP / DHT (UDP)
+      - "${TORRSERVER_PEER_PORT:-42116}:${TORRSERVER_PEER_PORT:-42116}/tcp"   # BitTorrent peers (incoming)
+      - "${TORRSERVER_PEER_PORT:-42116}:${TORRSERVER_PEER_PORT:-42116}/udp"   # uTP / DHT (UDP)
     environment:
       - VPN_SERVICE_PROVIDER=custom
       - VPN_TYPE=wireguard
@@ -37,7 +42,7 @@ services:
       - WIREGUARD_MTU=1280
       # Let the LAN (TV) reach TorrServer and let TorrServer answer LAN peers.
       # All three RFC1918 ranges — home LANs also live on 10.x and 172.16-31.x.
-      - FIREWALL_INPUT_PORTS=8090,42116
+      - FIREWALL_INPUT_PORTS=8090,${TORRSERVER_PEER_PORT:-42116}
       - FIREWALL_OUTBOUND_SUBNETS=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
       - TZ=Europe/Kyiv
     restart: unless-stopped
@@ -102,7 +107,7 @@ services:
     container_name: flaresolverr
     profiles: ["flaresolverr"]
     ports:
-      - "8191:8191"
+      - "127.0.0.1:8191:8191"   # Jackett uses the Docker network; no LAN access
     environment:
       - LOG_LEVEL=info
       - TZ=Europe/Kyiv

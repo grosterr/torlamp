@@ -19,6 +19,18 @@
 #  install|repair|update|delete (delete needs FORCE=1) and WANT_WARP=0|1.
 #  TORLAMP_SKIP_UPDATE_CHECK=1 disables the release check.
 # ============================================================================
+# The script needs bash 4.3+ (associative arrays, namerefs); macOS ships 3.2.
+# Hand over to a Homebrew bash when there is one, otherwise explain.
+# shellcheck disable=SC2016  # expanded by the bash being tested, not by us
+_bash_ok='[ $(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] )) -ge 403 ]'
+if ! eval "$_bash_ok"; then
+  for _b in /opt/homebrew/bin/bash /usr/local/bin/bash; do
+    if [ -x "$_b" ] && "$_b" -c "$_bash_ok"; then exec "$_b" "$0" "$@"; fi
+  done
+  echo "Torlamp needs bash 4.3 or newer, this is $BASH_VERSION." >&2
+  echo "On macOS: brew install bash   - then run the installer again." >&2
+  exit 1
+fi
 set -Eeuo pipefail
 trap 'printf "\e[31mInstaller aborted (line %s).\e[0m\n" "$LINENO" >&2' ERR
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
@@ -76,7 +88,9 @@ declare -A T_en=(
   [finished]="Done." [repaired]="Repaired." [point]="Point Lampa at your server:"
   [apilabel]="API key" [paste]="(paste it into Lampa -> Parser/Jackett)"
   [ipon]="IP hiding : ON - verify with: docker exec warp wget -qO- https://api.ipify.org"
-  [reminder]="Reminder: for WAN access, forward TCP+UDP port 42116 on your router."
+  [reminder]="Reminder: for WAN access, forward TCP+UDP port %s on your router."
+  [bad_port]="TORRSERVER_PEER_PORT=%s in .env is not a valid port - using 42116."
+  [jk_nopass]="The Jackett panel has no password: anyone on your network can open it. Set one at the bottom of its page (Admin password)."
   [lang_prompt]="Language: [1] English  [2] Українська  [3] Русский"
   [tagline]="Fuel for your Lampa — a light local media server" [ip_select]="Select IP address for Lampa:"
   [saved_info]="Access details saved to: lampa_settings.txt"
@@ -119,7 +133,9 @@ declare -A T_uk=(
   [finished]="Готово." [repaired]="Відремонтовано." [point]="Вкажіть у Lampa адресу сервера:"
   [apilabel]="API-ключ" [paste]="(вставте в Lampa -> Парсер/Jackett)"
   [ipon]="Приховування IP: УВІМК - перевірка: docker exec warp wget -qO- https://api.ipify.org"
-  [reminder]="Нагадування: для доступу з інтернету пробросьте TCP+UDP порт 42116 на роутері."
+  [reminder]="Нагадування: для доступу з інтернету пробросьте TCP+UDP порт %s на роутері."
+  [bad_port]="TORRSERVER_PEER_PORT=%s у .env - не порт, використовую 42116."
+  [jk_nopass]="Панель Jackett без пароля: її може відкрити будь-хто у вашій мережі. Задайте його внизу сторінки Jackett (Admin password)."
   [lang_prompt]="Мова: [1] English  [2] Українська  [3] Русский"
   [tagline]="Живлення для вашої Lampa — легкий локальний медіасервер" [ip_select]="Виберіть IP-адресу для Lampa:"
   [saved_info]="Адреси, ключі та інструкцію збережено у файл: lampa_settings.txt"
@@ -162,7 +178,9 @@ declare -A T_ru=(
   [finished]="Готово." [repaired]="Отремонтировано." [point]="Укажите в Lampa адрес сервера:"
   [apilabel]="API-ключ" [paste]="(вставьте в Lampa -> Парсер/Jackett)"
   [ipon]="Скрытие IP: ВКЛ - проверка: docker exec warp wget -qO- https://api.ipify.org"
-  [reminder]="Напоминание: для доступа из интернета пробросьте TCP+UDP порт 42116 на роутере."
+  [reminder]="Напоминание: для доступа из интернета пробросьте TCP+UDP порт %s на роутере."
+  [bad_port]="TORRSERVER_PEER_PORT=%s в .env - не порт, использую 42116."
+  [jk_nopass]="Панель Jackett без пароля: её может открыть любой в вашей сети. Задайте его внизу страницы Jackett (Admin password)."
   [lang_prompt]="Язык: [1] English  [2] Українська  [3] Русский"
   [tagline]="Топливо для вашей Lampa — лёгкий локальный медиасервер" [ip_select]="Выберите IP-адрес для Lampa:"
   [saved_info]="Адреса, ключи и инструкция сохранены в файл: lampa_settings.txt"
@@ -215,23 +233,28 @@ WANT_SOLVERR="${WANT_SOLVERR:-}"
 WANT_TRANSCODER="${WANT_TRANSCODER:-}"
 
 get_env() { [ -f .env ] && grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }
+# Same, but only a whole number (quotes / CR stripped); empty otherwise.
+get_env_num() {
+  local v; v=$(get_env "$1" | tr -d "\"' \r")
+  if [[ "$v" =~ ^[0-9]+$ ]]; then printf '%s' "$v"; fi
+}
 
 # Generate a free Cloudflare WARP profile with wgcf (pinned version, per-arch
 # SHA256-verified download). Sets WARP_KEY / WARP_ADDR.
 # Returns: 0 = ok, 1 = download/registration failed, 2 = could not parse.
 gen_warp_profile() {
-  local script profile
+  local script profile parsed
   # Runs inside an alpine container native to the host arch, so `uname -m`
   # picks the right wgcf binary (amd64 PC, arm64/armv7 Raspberry Pi & NAS).
   script='set -e
 apk add --no-cache curl >/dev/null 2>&1
 case "$(uname -m)" in
-  x86_64)        a=amd64; h=268d187e649870b603ad2e5c1b74a696251f6c2f6f075c726a174a0039b0b1e2;;
-  aarch64|arm64) a=arm64; h=e5ff08d3aae5374935211053b2d64d96daaa3f1aec8e9a1dab7418125585a011;;
-  armv7l|armhf)  a=armv7; h=bd40e55dae299acfa20446973ff4fc5a9a116ecaa41431aeff5f86034391f900;;
+  x86_64)        a=amd64; h=69147e1a517c66129edd8ac8cb60484d6c9515178d7b4a2f95e3c925f225572a;;
+  aarch64|arm64) a=arm64; h=b9bdbdeaa3f9f4ba741ba55b8bd94c24f7166c27668eb7e8192ccf9746961182;;
+  armv7l|armhf)  a=armv7; h=207a932daba270dce9a604cda69554e08a25626a1f0b2ab4c00fc841a70b5667;;
   *) echo "unsupported arch: $(uname -m)" >&2; exit 1;;
 esac
-curl -sL -o /wgcf "https://github.com/ViRb3/wgcf/releases/download/v2.2.22/wgcf_2.2.22_linux_${a}"
+curl -fsSL -o /wgcf "https://github.com/ViRb3/wgcf/releases/download/v2.2.31/wgcf_2.2.31_linux_${a}"
 echo "$h  /wgcf" | sha256sum -c - >/dev/null
 chmod +x /wgcf
 cd /tmp
@@ -239,10 +262,8 @@ cd /tmp
 /wgcf generate >/dev/null 2>&1
 cat wgcf-profile.conf'
   profile=$(docker run --rm alpine sh -c "$script" 2>/dev/null) || return 1
-  WARP_KEY=$(printf '%s\n' "$profile" | awk -F' *= *' '/PrivateKey/{print $2; exit}')
-  # Address holds "IPv4/32,IPv6/128" — keep only the IPv4 part.
-  WARP_ADDR=$(printf '%s\n' "$profile" | awk -F' *= *' '/Address/{split($2,a,","); print a[1]; exit}')
-  [ -n "$WARP_KEY" ] || return 2
+  parsed=$(printf '%s\n' "$profile" | "${HELPER[@]}" parse-wgcf) || return 2
+  { read -r WARP_KEY; read -r WARP_ADDR; } <<< "$parsed" || true
 }
 
 # Best-effort release check; sets LATEST_TAG ("" = up-to-date or unreachable).
@@ -365,7 +386,13 @@ if is_installed; then
     delete) do_delete; exit 0 ;;
     repair) MODE=repair; say "$(t repairing)"
             WARP_KEY_SET=0
-            if [ -n "$(get_env WARP_PRIVATE_KEY)" ]; then WANT_WARP=1; WARP_KEY_SET=1
+            warp_key=$(get_env WARP_PRIVATE_KEY)
+            if [ -n "$warp_key" ]; then
+              WANT_WARP=1; WARP_KEY_SET=1
+              # Installers before v1.2 cut the key's final "=" off; put it back.
+              if [ "${#warp_key}" -eq 43 ]; then
+                "${HELPER[@]}" render-env .env .env --set "WARP_PRIVATE_KEY=${warp_key}="
+              fi
             elif docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx warp; then WANT_WARP=1; fi
             # Keep the recorded FlareSolverr choice; old installs (no key
             # in .env) always had it, so default to on.
@@ -446,6 +473,16 @@ fi
   --set "ENABLE_TRANSCODER=${WANT_TRANSCODER}"
 chmod 600 .env 2>/dev/null || true
 
+# docker-compose publishes this port and TorrServer listens on it, so an
+# unusable value (0 used to mean "random") has to be replaced first.
+PEER_PORT=$(get_env_num TORRSERVER_PEER_PORT)
+if [ -z "$PEER_PORT" ] || [ "$PEER_PORT" -lt 1 ] || [ "$PEER_PORT" -gt 65535 ]; then
+  peer_raw=$(get_env TORRSERVER_PEER_PORT)
+  if [ -n "$peer_raw" ]; then m="$(t bad_port)"; warn "${m/\%s/$peer_raw}"; fi
+  PEER_PORT=42116
+  "${HELPER[@]}" render-env .env .env --set "TORRSERVER_PEER_PORT=${PEER_PORT}"
+fi
+
 # --- Bring up the stack -----------------------------------------------------
 [ "$WANT_WARP" -eq 1 ] && COMPOSE_FILE="docker-compose.warp.yml"
 FILE_ARGS=(-f "$COMPOSE_FILE")
@@ -516,7 +553,10 @@ FS_URL=$(get_env JACKETT_FLARESOLVERR_URL)
 FS_URL="${FS_URL:-http://flaresolverr:8191}"
 # FlareSolverr disabled -> clear the link so Jackett doesn't wait on it.
 [ "$WANT_SOLVERR" = "1" ] || FS_URL=""
-APIKEY=$("${HELPER[@]}" patch-jackett "$CFG" "$FS_URL") || APIKEY=""
+PATCH_ARGS=()
+if [ "$(get_env JACKETT_DOCKER_LINKS)" = "0" ]; then PATCH_ARGS=(--no-docker-links); fi
+APIKEY=$("${HELPER[@]}" patch-jackett "$CFG" "$FS_URL" \
+  ${PATCH_ARGS[@]+"${PATCH_ARGS[@]}"}) || APIKEY=""
 if [ -n "$APIKEY" ]; then
   ok "$(t api_ok)"
   "${HELPER[@]}" render-env .env .env --set "JACKETT_APIKEY=$APIKEY"
@@ -530,8 +570,13 @@ fi
 
 # --- Tune TorrServer --------------------------------------------------------
 say "$(t tuning)"
-TUNE_ARGS=()
-CACHE_ENV=$(get_env TORRSERVER_CACHE_SIZE)
+TUNE_ARGS=(--peer-port "$PEER_PORT")
+for pair in conn-limit:TORRSERVER_CONN_LIMIT preload:TORRSERVER_PRELOAD \
+    disconnect-timeout:TORRSERVER_DISCONNECT_TIMEOUT; do
+  v=$(get_env_num "${pair#*:}")
+  if [ -n "$v" ]; then TUNE_ARGS+=("--${pair%%:*}" "$v"); fi
+done
+CACHE_ENV=$(get_env_num TORRSERVER_CACHE_SIZE)
 if [ -n "$CACHE_ENV" ]; then
   TUNE_ARGS+=(--cache-size "$CACHE_ENV")           # explicit .env value wins
 else
@@ -541,7 +586,7 @@ else
   [ -n "${TOTAL_RAM:-}" ] && TUNE_ARGS+=(--total-ram "$TOTAL_RAM")
 fi
 "${HELPER[@]}" tune-torrserver "http://127.0.0.1:8090" \
-  ${TUNE_ARGS[@]+"${TUNE_ARGS[@]}"} || warn "$(t torr_unreach)"
+  "${TUNE_ARGS[@]}" || warn "$(t torr_unreach)"
 
 # --- Open Jackett to add search indexers ------------------------------------
 if [ "$NONINTERACTIVE" != "1" ] && [ -n "$APIKEY" ]; then
@@ -592,8 +637,14 @@ if [ -n "$TC_PORT" ]; then
   printf '  %s%-10s:%s http://%s:%s\n' "$C_GREEN" "$(t tc_label)" "$C_OFF" "$LAN_IP" "$TC_PORT"
   printf '%s  %s%s\n' "$C_DIM" "$(t tc_hint)" "$C_OFF"
 fi
-[ "$WANT_WARP" -eq 1 ] && printf '  %s%s%s\n' "$C_GREEN" "$(t ipon)" "$C_OFF"
-printf '%s  %s%s\n' "$C_DIM" "$(t reminder)" "$C_OFF"
+if [ "$WANT_WARP" -eq 1 ]; then
+  printf '  %s%s%s\n' "$C_GREEN" "$(t ipon)" "$C_OFF"
+else   # a port forward is useless behind the WARP tunnel
+  m="$(t reminder)"; printf '%s  %s%s\n' "$C_DIM" "${m/\%s/$PEER_PORT}" "$C_OFF"
+fi
+if [ -n "${APIKEY:-}" ] && ! grep -qE '"AdminPassword": *"[^"]' "$CFG" 2>/dev/null; then
+  warn "$(t jk_nopass)"
+fi
 
 cat <<EOF > "$SCRIPT_DIR/lampa_settings.txt"
 ==================================================

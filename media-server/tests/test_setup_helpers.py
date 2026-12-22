@@ -93,16 +93,56 @@ class PatchJackett(unittest.TestCase):
 
     def test_no_change_when_already_configured(self):
         cfg = {"APIKey": "k", "AllowCORS": True, "FlareSolverrUrl": "http://fs:8191",
-               "LocalBindAddress": "*", "AllowExternal": True}
+               "LocalBindAddress": "*", "AllowExternal": True,
+               "BaseUrlOverride": sh.JACKETT_DOCKER_URL}
         _, changed = sh.patch_jackett_config(dict(cfg), "http://fs:8191")
         self.assertFalse(changed)
+
+
+class JackettDockerLinks(unittest.TestCase):
+    """BaseUrlOverride: TorrServer must be able to download .torrent links."""
+
+    def test_set_by_default(self):
+        cfg, changed = sh.patch_jackett_config({"BaseUrlOverride": None}, "")
+        self.assertEqual(cfg["BaseUrlOverride"], "http://jackett:9117")
+        self.assertTrue(changed)
+
+    def test_users_own_value_is_kept(self):
+        for docker_links in (True, False):
+            cfg, _ = sh.patch_jackett_config(
+                {"BaseUrlOverride": "https://jackett.example"}, "", docker_links)
+            self.assertEqual(cfg["BaseUrlOverride"], "https://jackett.example")
+
+    def test_opt_out_clears_only_our_value(self):
+        cfg, _ = sh.patch_jackett_config(
+            {"BaseUrlOverride": sh.JACKETT_DOCKER_URL}, "", docker_links=False)
+        self.assertEqual(cfg["BaseUrlOverride"], "")
+
+
+class ParseWgcf(unittest.TestCase):
+    KEY = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="   # 44 chars, sample key
+
+    def test_key_keeps_base64_padding(self):
+        key, addr = sh.parse_wgcf_profile(
+            f"[Interface]\nPrivateKey = {self.KEY}\n"
+            "Address = 172.16.0.2/32, 2606:4700::1/128\n[Peer]\nPublicKey = x=\n")
+        self.assertEqual(key, self.KEY)
+        self.assertEqual(addr, "172.16.0.2/32")
+
+    def test_separate_address_lines_first_wins(self):
+        _, addr = sh.parse_wgcf_profile(
+            "Address = 172.16.0.2/32\nAddress = 2606:4700::1/128\n")
+        self.assertEqual(addr, "172.16.0.2/32")
+
+    def test_missing_fields_are_empty(self):
+        self.assertEqual(sh.parse_wgcf_profile("garbage"), ("", ""))
 
 
 class MergeTorrServer(unittest.TestCase):
     def test_applies_defaults_and_preserves_other_fields(self):
         current = {"CacheSize": 1, "SomeOtherFlag": True, "ReaderReadAHead": 95}
         merged = sh.merge_torrserver_settings(current)
-        self.assertEqual(merged["CacheSize"], 2147483648)
+        self.assertEqual(merged["CacheSize"], sh.CACHE_MAX)
         self.assertEqual(merged["ConnectionsLimit"], 1000)
         self.assertEqual(merged["PeersListenPort"], 42116)
         self.assertEqual(merged["PreloadCache"], 10)     # default 10% preload
@@ -131,8 +171,9 @@ class PickCacheSize(unittest.TestCase):
         self.assertEqual(sh.pick_cache_size(512 * 1024 * 1024), sh.CACHE_MIN)
 
     def test_clamped_to_max_on_big_hosts(self):
-        # 32 GiB host -> still 2 GiB
+        # 32 GiB host -> still ~2 GiB, and it must fit a signed int32
         self.assertEqual(sh.pick_cache_size(32 * self.GIB), sh.CACHE_MAX)
+        self.assertLess(sh.CACHE_MAX, 2 ** 31)
 
 
 class Versions(unittest.TestCase):

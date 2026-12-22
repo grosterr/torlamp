@@ -96,12 +96,12 @@ function New-WarpProfile {
 set -e
 apk add --no-cache curl >/dev/null 2>&1
 case "$(uname -m)" in
-  x86_64)        a=amd64; h=268d187e649870b603ad2e5c1b74a696251f6c2f6f075c726a174a0039b0b1e2;;
-  aarch64|arm64) a=arm64; h=e5ff08d3aae5374935211053b2d64d96daaa3f1aec8e9a1dab7418125585a011;;
-  armv7l|armhf)  a=armv7; h=bd40e55dae299acfa20446973ff4fc5a9a116ecaa41431aeff5f86034391f900;;
+  x86_64)        a=amd64; h=69147e1a517c66129edd8ac8cb60484d6c9515178d7b4a2f95e3c925f225572a;;
+  aarch64|arm64) a=arm64; h=b9bdbdeaa3f9f4ba741ba55b8bd94c24f7166c27668eb7e8192ccf9746961182;;
+  armv7l|armhf)  a=armv7; h=207a932daba270dce9a604cda69554e08a25626a1f0b2ab4c00fc841a70b5667;;
   *) echo "unsupported arch: $(uname -m)" >&2; exit 1;;
 esac
-curl -sL -o /wgcf "https://github.com/ViRb3/wgcf/releases/download/v2.2.22/wgcf_2.2.22_linux_${a}"
+curl -fsSL -o /wgcf "https://github.com/ViRb3/wgcf/releases/download/v2.2.31/wgcf_2.2.31_linux_${a}"
 echo "$h  /wgcf" | sha256sum -c - >/dev/null
 chmod +x /wgcf
 cd /tmp
@@ -260,7 +260,10 @@ $MSG = @{
     warp_genfail='WARP profile generation failed - set WARP keys in .env later.'; starting='Starting containers ({0})...'
     configuring='Configuring services...'; opening_jackett='Opening Jackett in browser to add indexers...'
     done='Done.'; repaired='Repaired.'; point='Point Lampa at your server:'; apilabel='API key'
-    paste='(paste it into Lampa -> Parser/Jackett)'; ipon='IP hiding : ON'; reminder='Reminder: for WAN access, forward TCP+UDP port 42116 on your router.'
+    paste='(paste it into Lampa -> Parser/Jackett)'; ipon='IP hiding : ON'; reminder='Reminder: for WAN access, forward TCP+UDP port {0} on your router.'
+    bad_port='TORRSERVER_PEER_PORT={0} in .env is not a valid port - using 42116.'
+    start_fail='Docker could not start the server - see the error above. Fix it and run the installer again.'
+    jk_nopass='The Jackett panel has no password: anyone on your network can open it. Set one at the bottom of its page (Admin password).'
     tagline='Fuel for your Lampa - a light local media server'; ip_select='Select network adapter / IP for Lampa'
     saved_info='Access details saved to: lampa_settings.txt'
     tc_item='Transcoder: 4K/HDR -> 1080p on the fly for weak TVs / Android sticks (NVIDIA GPU or CPU)'
@@ -288,7 +291,10 @@ $MSG = @{
     warp_genfail='Не вдалося згенерувати профіль WARP - впишіть ключі WARP у .env пізніше.'; starting='Запуск контейнерів ({0})...'
     configuring='Налаштування сервісів...'; opening_jackett='Відкриваємо Jackett у браузері для додавання індексаторів...'
     done='Готово.'; repaired='Відремонтовано.'; point='Вкажіть у Lampa адресу сервера:'; apilabel='API-ключ'
-    paste='(вставте в Lampa -> Парсер/Jackett)'; ipon='Приховування IP: УВІМК'; reminder='Нагадування: для доступу з інтернету пробросьте TCP+UDP порт 42116 на роутері.'
+    paste='(вставте в Lampa -> Парсер/Jackett)'; ipon='Приховування IP: УВІМК'; reminder='Нагадування: для доступу з інтернету пробросьте TCP+UDP порт {0} на роутері.'
+    bad_port='TORRSERVER_PEER_PORT={0} у .env - не порт, використовую 42116.'
+    start_fail='Docker не зміг запустити сервер - дивіться помилку вище. Виправте її й запустіть інсталятор знову.'
+    jk_nopass='Панель Jackett без пароля: її може відкрити будь-хто у вашій мережі. Задайте його внизу сторінки Jackett (Admin password).'
     tagline='Живлення для вашої Lampa - легкий локальний медіасервер'; ip_select='Виберіть мережевий адаптер / IP для Lampa'
     saved_info='Адреси, ключі та інструкцію збережено у файл: lampa_settings.txt'
     tc_item='Транскодер: 4K/HDR -> 1080p на льоту для слабких ТВ / Android-приставок (NVIDIA GPU або CPU)'
@@ -316,7 +322,10 @@ $MSG = @{
     warp_genfail='Не удалось сгенерировать профиль WARP - впишите ключи WARP в .env позже.'; starting='Запуск контейнеров ({0})...'
     configuring='Настройка сервисов...'; opening_jackett='Открываем Jackett в браузере для добавления индексаторов...'
     done='Готово.'; repaired='Отремонтировано.'; point='Укажите в Lampa адрес сервера:'; apilabel='API-ключ'
-    paste='(вставьте в Lampa -> Парсер/Jackett)'; ipon='Скрытие IP: ВКЛ'; reminder='Напоминание: для доступа из интернета пробросьте TCP+UDP порт 42116 на роутере.'
+    paste='(вставьте в Lampa -> Парсер/Jackett)'; ipon='Скрытие IP: ВКЛ'; reminder='Напоминание: для доступа из интернета пробросьте TCP+UDP порт {0} на роутере.'
+    bad_port='TORRSERVER_PEER_PORT={0} в .env - не порт, использую 42116.'
+    start_fail='Docker не смог запустить сервер - смотрите ошибку выше. Исправьте её и запустите инсталлятор снова.'
+    jk_nopass='Панель Jackett без пароля: её может открыть любой в вашей сети. Задайте его внизу страницы Jackett (Admin password).'
     tagline='Топливо для вашей Lampa - лёгкий локальный медиасервер'; ip_select='Выберите сетевой адаптер / IP для Lampa'
     saved_info='Адреса, ключи и инструкция сохранены в файл: lampa_settings.txt'
     tc_item='Транскодер: 4K/HDR -> 1080p на лету для слабых ТВ / Android-приставок (NVIDIA GPU или CPU)'
@@ -338,9 +347,10 @@ docker info *> $null
 if ($LASTEXITCODE -ne 0) { throw "Docker is installed but the daemon isn't running. Start Docker Desktop and retry." }
 
 # --- Language ---------------------------------------------------------------
+$langArg = $Lang   # $script:Lang IS the -Lang parameter: read it before overwriting
 $script:Lang = switch ((Get-Culture).TwoLetterISOLanguageName) { 'uk' { 'uk' } 'ru' { 'ru' } default { 'en' } }
-if ($Lang -in 'en','uk','ru') {
-    $script:Lang = $Lang   # explicit (e.g. the post-update restart) — no menu
+if ($langArg -in 'en','uk','ru') {
+    $script:Lang = $langArg   # explicit (e.g. the post-update restart) — no menu
 } else {
     $pick = Show-Menu -Title (L 'lang_title') -Options @(
         [pscustomobject]@{ Key = 'EN'; Desc = 'English' }
@@ -447,6 +457,16 @@ if ($mode -eq 'install') {
 Set-EnvValue .env 'ENABLE_FLARESOLVERR' $(if ($wantSolverr) { '1' } else { '0' })
 Set-EnvValue .env 'ENABLE_TRANSCODER' $(if ($wantTranscoder) { '1' } else { '0' })
 
+# docker-compose publishes this port and TorrServer listens on it, so an
+# unusable value (0 used to mean "random") has to be replaced first.
+$peerRaw  = (Get-EnvValue .env 'TORRSERVER_PEER_PORT').Trim('"', "'")
+$peerPort = 0
+if (-not [int]::TryParse($peerRaw, [ref]$peerPort) -or $peerPort -lt 1 -or $peerPort -gt 65535) {
+    if ($peerRaw) { Write-Warning ((L 'bad_port') -f $peerRaw) }
+    $peerPort = 42116
+    Set-EnvValue .env 'TORRSERVER_PEER_PORT' "$peerPort"
+}
+
 # --- Banner -----------------------------------------------------------------
 Write-Host "`n  T O R L A M P" -ForegroundColor Cyan
 Write-Host "  $(L 'tagline')" -ForegroundColor DarkGray
@@ -472,6 +492,7 @@ if ($wantTranscoder) {
     # Build first so the GPU check can run inside the real image.
     Write-Host "`n$(L 'tc_build')" -ForegroundColor Cyan
     & $DC[0] @($DC[1..($DC.Count-1)]) @profileArgs @fileArgs build transcoder
+    if ($LASTEXITCODE -ne 0) { throw (L 'start_fail') }
     if (Test-DockerGpu) {
         $fileArgs += @('-f', 'docker-compose.gpu.yml')
         Set-EnvValue .env 'TRANSCODER_GPU' '1'
@@ -493,12 +514,14 @@ if ($script:DoPull) {
 }
 Write-Host ("`n" + ((L 'starting') -f $composeFile)) -ForegroundColor Cyan
 & $DC[0] @($DC[1..($DC.Count-1)]) @profileArgs @fileArgs up -d
+if ($LASTEXITCODE -ne 0) { throw (L 'start_fail') }
 
 # --- Configure (auto API key, CORS, FlareSolverr, TorrServer tuning) --------
 Write-Host "`n$(L 'configuring')" -ForegroundColor Cyan
 & (Join-Path $PSScriptRoot 'configure.ps1')
 
-$apiKey = try { (Get-Content -Raw 'jackett_config/Jackett/ServerConfig.json' | ConvertFrom-Json).APIKey } catch { '' }
+$jackettCfg = try { Get-Content -Raw 'jackett_config/Jackett/ServerConfig.json' | ConvertFrom-Json } catch { $null }
+$apiKey = if ($jackettCfg) { $jackettCfg.APIKey } else { '' }
 
 # --- Open Jackett to add search indexers ------------------------------------
 if ($apiKey) {
@@ -517,7 +540,7 @@ $candidates = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContin
     Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.IPAddress -notlike '169.254*' -and
                    $_.InterfaceAlias -notmatch 'Loopback|vEthernet|WSL|Hyper-V' } |
     Sort-Object {
-        if ($_.IPAddress -match '^(192\.168|10\.|172\.(1[6-9]|2[0-9]|3[0-1]))\.') { 0 } else { 1 }
+        if ($_.IPAddress -match '^(192\.168|10|172\.(1[6-9]|2[0-9]|3[0-1]))\.') { 0 } else { 1 }
     }, { $_.InterfaceIndex })
 
 $lan = '<PC-IP>'
@@ -550,8 +573,11 @@ if ($tcPort) {
 }
 if ($wantWarp) {
     Write-Host "  $(L 'ipon') - docker exec warp wget -qO- https://api.ipify.org" -ForegroundColor Green
+} else {
+    # A port forward is useless behind the WARP tunnel.
+    Write-Host ("  " + ((L 'reminder') -f $peerPort)) -ForegroundColor DarkGray
 }
-Write-Host "  $(L 'reminder')" -ForegroundColor DarkGray
+if ($apiKey -and -not $jackettCfg.AdminPassword) { Write-Warning (L 'jk_nopass') }
 
 $settingsText = @"
 ==================================================

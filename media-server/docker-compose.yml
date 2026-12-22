@@ -20,8 +20,8 @@ services:
     container_name: torrserver
     ports:
       - "8090:8090"           # web UI / API
-      - "42116:42116/tcp"     # BitTorrent peers (incoming)
-      - "42116:42116/udp"     # uTP / DHT (UDP)
+      - "${TORRSERVER_PEER_PORT:-42116}:${TORRSERVER_PEER_PORT:-42116}/tcp"   # BitTorrent peers (incoming)
+      - "${TORRSERVER_PEER_PORT:-42116}:${TORRSERVER_PEER_PORT:-42116}/udp"   # uTP / DHT (UDP)
     volumes:
       - ./torrserver_data:/opt/ts   # config/log/torrents — survives recreation
     environment:
@@ -80,7 +80,7 @@ services:
     container_name: flaresolverr
     profiles: ["flaresolverr"]
     ports:
-      - "8191:8191"
+      - "127.0.0.1:8191:8191"   # Jackett uses the Docker network; no LAN access
     environment:
       - LOG_LEVEL=info
       - TZ=Europe/Kyiv

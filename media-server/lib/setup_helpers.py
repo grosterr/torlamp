@@ -19,7 +19,7 @@ ENV_KEYS = ("JACKETT_APIKEY", "WARP_PRIVATE_KEY", "WARP_ADDRESS_V4",
             "ENABLE_FLARESOLVERR")
 
 TORRSERVER_DEFAULTS = dict(
-    CacheSize=2147483648, ConnectionsLimit=1000,
+    CacheSize=2147483647, ConnectionsLimit=1000,
     PeersListenPort=42116, TorrentDisconnectTimeout=3600,
     PreloadCache=10,  # % of cache preloaded before playback (quick start)
 )
@@ -49,7 +49,7 @@ def is_newer(remote_tag: str, local_version: str) -> bool:
 
 # RAM-cache bounds for pick_cache_size (bytes).
 CACHE_MIN = 256 * 1024 * 1024   # even a 1 GB Raspberry Pi can spare this
-CACHE_MAX = 2 * 1024 ** 3       # more gives no benefit for streaming
+CACHE_MAX = 2 ** 31 - 1         # ~2 GiB; stays within a signed 32-bit int
 
 
 def pick_cache_size(total_ram_bytes: int | None) -> int:
@@ -89,13 +89,37 @@ def render_env(text: str, overrides: Dict[str, str]) -> str:
     return text
 
 
-def patch_jackett_config(cfg: Dict, flaresolverr_url: str) -> Tuple[Dict, bool]:
+def parse_wgcf_profile(text: str) -> Tuple[str, str]:
+    """(PrivateKey, IPv4 address) from a wgcf profile, "" for what's missing.
+
+    Splits on the FIRST '=' only: a WireGuard key is base64 and ends with '='.
+    Address holds "IPv4/32, IPv6/128" -- only the IPv4 part is returned.
+    """
+    values = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            values.setdefault(key.strip(), value.strip())
+    return (values.get("PrivateKey", ""),
+            values.get("Address", "").split(",")[0].strip())
+
+
+# Jackett's address on the Docker network, as TorrServer sees it.
+JACKETT_DOCKER_URL = "http://jackett:9117"
+
+
+def patch_jackett_config(cfg: Dict, flaresolverr_url: str,
+                         docker_links: bool = True) -> Tuple[Dict, bool]:
     """Enable CORS and link FlareSolverr in a parsed ServerConfig.json dict.
 
     AllowCORS lets the Lampa web UI (a different origin) read Jackett's
     responses -- without it the TV shows "parser not responding".
     LocalBindAddress must be '*' inside Docker so port-mapped traffic
     (which arrives on the container's external NIC, not loopback) is accepted.
+    BaseUrlOverride makes the .torrent links in search results downloadable by
+    TorrServer: by default Jackett builds them from the address Lampa used, and
+    e.g. 127.0.0.1 means TorrServer's own container ("can't get HASH").
+    A value the user entered in the Jackett UI is left alone.
     Returns (cfg, changed).
     """
     changed = False
@@ -110,6 +134,11 @@ def patch_jackett_config(cfg: Dict, flaresolverr_url: str) -> Tuple[Dict, bool]:
         changed = True
     if not cfg.get("AllowExternal"):
         cfg["AllowExternal"] = True
+        changed = True
+    wanted = JACKETT_DOCKER_URL if docker_links else ""
+    current = cfg.get("BaseUrlOverride") or ""
+    if current in ("", JACKETT_DOCKER_URL) and current != wanted:
+        cfg["BaseUrlOverride"] = wanted
         changed = True
     return cfg, changed
 
@@ -148,7 +177,8 @@ def _cmd_patch_jackett(args) -> int:
     except (OSError, ValueError):
         print("")  # no key available yet
         return 0
-    cfg, changed = patch_jackett_config(cfg, args.flaresolverr_url)
+    cfg, changed = patch_jackett_config(cfg, args.flaresolverr_url,
+                                        docker_links=not args.no_docker_links)
     if changed:
         try:
             with open(args.path, "w", encoding="utf-8") as f:
@@ -160,6 +190,13 @@ def _cmd_patch_jackett(args) -> int:
     return 0
 
 
+def _cmd_parse_wgcf(_args) -> int:
+    key, addr = parse_wgcf_profile(sys.stdin.read())
+    print(key)
+    print(addr)
+    return 0 if key else 1
+
+
 def _cmd_tune_torrserver(args) -> int:
     def call(path, payload):
         req = urllib.request.Request(
@@ -167,17 +204,25 @@ def _cmd_tune_torrserver(args) -> int:
             headers={"Content-Type": "application/json"})
         return urllib.request.urlopen(req, timeout=8)
     # Explicit --cache-size (from .env) wins; otherwise size from host RAM.
-    cache = args.cache_size or pick_cache_size(args.total_ram)
+    overrides = {"CacheSize": args.cache_size or pick_cache_size(args.total_ram)}
+    for key, value in (("ConnectionsLimit", args.conn_limit),
+                       ("PeersListenPort", args.peer_port),
+                       ("TorrentDisconnectTimeout", args.disconnect_timeout),
+                       ("PreloadCache", args.preload)):
+        if value is not None:
+            overrides[key] = value
     try:
         current = json.load(call("/settings", {"action": "get"}))
-        merged = merge_torrserver_settings(current, CacheSize=cache)
+        merged = merge_torrserver_settings(current, **overrides)
         call("/settings", {"action": "set", "sets": merged}).read()
     except Exception as exc:  # noqa: BLE001 — installer prints a soft warning
         print(f"unreachable: {exc}", file=sys.stderr)
         return 1
-    gib = cache / 2 ** 30
-    print(f"  + cache {gib:.2g} GiB, 1000 connections, "
-          "peer port 42116, preload 10%")
+    print(f"  + cache {merged['CacheSize'] / 2 ** 30:.2g} GiB, "
+          f"{merged['ConnectionsLimit']} connections, "
+          f"peer port {merged['PeersListenPort']}, "
+          f"preload {merged['PreloadCache']}%, "
+          f"disconnect timeout {merged['TorrentDisconnectTimeout']}s")
     return 0
 
 
@@ -209,7 +254,13 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("patch-jackett")
     p.add_argument("path"); p.add_argument("flaresolverr_url")
+    p.add_argument("--no-docker-links", action="store_true",
+                   help="build .torrent links from the client's address")
     p.set_defaults(func=_cmd_patch_jackett)
+
+    p = sub.add_parser("parse-wgcf",
+                       help="wgcf profile on stdin -> key and IPv4, one per line")
+    p.set_defaults(func=_cmd_parse_wgcf)
 
     p = sub.add_parser("tune-torrserver")
     p.add_argument("base")
@@ -217,6 +268,8 @@ def main(argv=None) -> int:
                    help="explicit RAM cache in bytes (overrides --total-ram)")
     p.add_argument("--total-ram", type=int, default=0,
                    help="host RAM in bytes; cache is picked from it")
+    for opt in ("--conn-limit", "--peer-port", "--disconnect-timeout", "--preload"):
+        p.add_argument(opt, type=int, default=None)
     p.set_defaults(func=_cmd_tune_torrserver)
 
     p = sub.add_parser("check-update")
