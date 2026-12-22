@@ -115,8 +115,13 @@ jobs:
           cfg = json.load(open("jackett_config/Jackett/ServerConfig.json", encoding="utf-8-sig"))
           assert cfg.get("AllowCORS") is True, "AllowCORS not enabled"
           assert cfg.get("FlareSolverrUrl") == "http://flaresolverr:8191", "FlareSolverr not linked"
+          assert cfg.get("BaseUrlOverride") == "http://jackett:9117", "torrent links not reachable from TorrServer"
           print("OK: CORS on, FlareSolverr linked, key =", cfg.get("APIKey","")[:6] + "...")
           PY
+          # TorrServer can reach Jackett under the name used in those links
+          # (any HTTP answer will do: busybox wget can't follow Jackett's redirects)
+          reply=$(docker exec torrserver wget -S -T 10 -O /dev/null http://jackett:9117/UI/Login 2>&1 || true)
+          grep -q 'HTTP/1.1' <<< "$reply" || { echo "$reply"; exit 1; }
 
       - name: Re-run is idempotent
         working-directory: media-server
@@ -124,6 +129,28 @@ jobs:
           NONINTERACTIVE: '1'
           WANT_WARP: '0'
         run: bash install.sh
+
+      - name: TorrServer tuning in .env is applied (install.sh, configure.ps1)
+        working-directory: media-server
+        env:
+          NONINTERACTIVE: '1'
+        run: |
+          set -euo pipefail
+          check() {
+            curl -fsS -X POST http://127.0.0.1:8090/settings -d '{"action":"get"}' | python3 -c '
+          import json, sys
+          s = json.load(sys.stdin)
+          got = [s[k] for k in ("ConnectionsLimit", "PreloadCache", "PeersListenPort")]
+          want = [int(x) for x in sys.argv[1:]]
+          assert got == want, f"got {got}, want {want}"' "$@"
+          }
+          sed -i 's/^TORRSERVER_CONN_LIMIT=.*/TORRSERVER_CONN_LIMIT=200/; s/^TORRSERVER_PRELOAD=.*/TORRSERVER_PRELOAD=50/; s/^TORRSERVER_PEER_PORT=.*/TORRSERVER_PEER_PORT=50000/' .env
+          bash install.sh
+          check 200 50 50000
+          docker port torrserver | grep -q '^50000/udp'
+          sed -i 's/^TORRSERVER_CONN_LIMIT=.*/TORRSERVER_CONN_LIMIT=300/' .env
+          pwsh -NoProfile -File configure.ps1
+          check 300 50 50000
 
       - name: Dump logs on failure
         if: failure()

@@ -48,6 +48,7 @@ A single script does all the busywork: it picks a **language** (English / Укр
   ```bash
   bash install.sh
   ```
+  - **macOS:** the system bash is too old (3.2), so run `brew install bash` once first.
 
 **Adding indexers:** after a successful run the installer automatically opens your browser at `http://localhost:9117` (the Jackett web UI). There you can click **`+ Add indexer`** and add the trackers you want (public or private, with login and captcha).
 **Saved settings:** when the install finishes, all the ready addresses (TorrServer, Jackett) and the API key it read are written to **`lampa_settings.txt`** in the repo root, so you always have them handy.
@@ -157,7 +158,7 @@ If the speed is low even on torrents with many seeders — the most common cause
 
 **Solution — a fixed port for peers + port forwarding on the router:**
 
-1. **The port is already configured** in this repository: `42116` (TCP+UDP) is opened in `docker-compose.yml` and set in TorrServer (`PeersListenPort`) via `configure.ps1`. It can be changed in `.env` (`TORRSERVER_PEER_PORT`).
+1. **The port is already configured** in this repository: `42116` (TCP+UDP) is opened in `docker-compose.yml` and set in TorrServer (`PeersListenPort`) via `configure.ps1`. It can be changed in `.env` (`TORRSERVER_PEER_PORT`); then run the installer and choose REPAIR.
 
 2. **Port forwarding on the router (required for WAN).** Go to your router settings → **Port Forwarding / Virtual server** and add a rule:
    - External port: `42116`, protocol: **TCP and UDP**
@@ -197,7 +198,7 @@ If you're behind a "gray" IP (CGNAT) or just want peers to see an IP other than 
 1. Generate a WARP profile (creates a free account):
    ```powershell
    docker run --rm -v "${PWD}\warp:/data" -w //data alpine sh -c `
-     "apk add --no-cache curl >/dev/null && curl -sL -o wgcf https://github.com/ViRb3/wgcf/releases/download/v2.2.22/wgcf_2.2.22_linux_amd64 && chmod +x wgcf && ./wgcf register --accept-tos && ./wgcf generate && cat wgcf-profile.conf"
+     "apk add --no-cache curl >/dev/null && curl -sL -o wgcf https://github.com/ViRb3/wgcf/releases/download/v2.2.31/wgcf_2.2.31_linux_amd64 && chmod +x wgcf && ./wgcf register --accept-tos && ./wgcf generate && cat wgcf-profile.conf"
    ```
    > On ARM devices (Raspberry Pi, some NAS) replace `linux_amd64` with `linux_arm64` (or `linux_armv7`). The `install.sh` / `install.bat` installer does this automatically and verifies the SHA256 of the downloaded file.
 2. From the output, take the `PrivateKey` and the first `Address` and write them into `.env`:
@@ -352,3 +353,9 @@ Also check that:
 - Lampa has the PC's LAN IP specified, not `localhost`: `http://192.168.1.165:9117` (find your IP: `ipconfig` → the IPv4 line).
 - The TV and PC are on the **same network** (without "guest" Wi-Fi or AP isolation).
 - Windows Firewall allows inbound traffic on port `9117` for the private network.
+
+### 7. "Can't get HASH, try restarting TorrServer"
+- **Cause:** trackers without magnet links (e.g. Toloka) serve a `.torrent` file through Jackett. Before v1.2 that link contained the parser address set in Lampa, so with `127.0.0.1` or `localhost` TorrServer looked for the file inside its own container.
+- **Solution:** update to v1.2 (installer → **UPDATE**) or run **REPAIR**: Jackett then hands out `http://jackett:9117/...` links, which TorrServer can always reach. Repeat the search in Lampa afterwards.
+- **If that didn't help:** click the magnifier next to the tracker in Jackett (its login may have expired) and check `docker logs jackett --tail 30`.
+- A side effect: the `.torrent` download button in the Jackett panel itself won't open in a browser. If you need it, or Lampa on Android opens torrents in a separate TorrServe app, set `JACKETT_DOCKER_LINKS=0` in `.env` and run REPAIR.

@@ -1,6 +1,38 @@
 # Changelog
 
-## Unreleased
+## v1.2
+
+Transcoder for weak TVs, self-healing TorrServer, and a round of installer
+fixes. To update, run the installer and choose **UPDATE**.
+
+### Fixes
+- **"Can't get HASH" on trackers without magnet links (e.g. Toloka)** — Jackett
+  built its `.torrent` links from the address Lampa used for the parser, so with
+  `127.0.0.1` / `localhost` TorrServer looked inside its own container. Links now
+  use `http://jackett:9117` (Jackett's *Base URL override*), which TorrServer can
+  always reach, with or without WARP and whatever the PC's IP is. A value you
+  set in the Jackett UI is kept; `JACKETT_DOCKER_LINKS=0` in `.env` opts out.
+- **WARP on Linux** — `install.sh` cut the final `=` off the generated private
+  key, so the tunnel never came up. REPAIR also fixes a key already in `.env`.
+- **WARP profile generation** — `wgcf` 2.2.22 → 2.2.31 (SHA256-pinned): the old
+  one can't parse Cloudflare's current registration reply (int32 overflow).
+- **`.env` tuning was ignored by `install.sh`** — connection limit, preload,
+  disconnect timeout and peer port are now applied, as on Windows.
+- **`TORRSERVER_PEER_PORT` works** — docker-compose publishes the port from
+  `.env` instead of a hard-coded 42116. `0` (random) never worked in Docker and
+  is replaced with 42116.
+- **`install.ps1` stops when Docker fails** to build or start the stack instead
+  of carrying on to "Done".
+- **macOS** — the system bash 3.2 can't run the installer; it now switches to a
+  Homebrew bash or says to `brew install bash`.
+- **`install.ps1` keeps the chosen language** when it restarts itself after UPDATE.
+- **Windows adapter list** — `10.x` home networks are recognised as LAN.
+- The RAM cache cap is 2147483647 bytes (fits a signed 32-bit integer).
+
+### Security
+- FlareSolverr's port 8191 is published on localhost only.
+- The installers warn when the Jackett panel has no admin password.
+- Transcoder: `aiohttp` 3.10.11 → 3.14.5 (known vulnerabilities).
 
 ### Changes
 - **Transcoder for weak TVs (optional)** — new `transcoder` service (compose

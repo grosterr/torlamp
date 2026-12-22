@@ -228,6 +228,7 @@ After a reboot you don't need to run anything: the containers come back up on th
 |---|---|
 | Lampa on the TV says "parser not responding" | Check the Jackett address (`:9117`) and the firewall (Step 7). Details — FAQ #6 in the [README](README.en.md) |
 | Video won't start | Check the TorrServer address (`:8090`) and that the TV is on the same network |
+| "Can't get HASH" | Update Torlamp to v1.2 or run REPAIR — FAQ #7 in the [README](README.en.md) |
 | No sound | Pick a **WEB-DL** release instead of BDRemux, or an external player (VLC/Vimu) — FAQ #1 |
 | Slow | Pick a torrent with more seeders |
 | No subtitles | Pick the **Full** track, not **Forced** — FAQ in the README |

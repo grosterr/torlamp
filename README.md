@@ -48,6 +48,7 @@
   ```bash
   bash install.sh
   ```
+  - **macOS:** системний bash застарий (3.2), тож спершу один раз виконайте `brew install bash`.
 
 **Додавання індексаторів:** після успішного запуску інсталятор автоматично відкриє браузер за адресою `http://localhost:9117` (вебінтерфейс Jackett). Там ви зможете натиснути **`+ Add indexer`** і додати потрібні трекери (публічні або приватні, з логіном та капчею).
 **Збереження налаштувань:** після завершення інсталяції всі готові адреси (TorrServer, Jackett) та зчитаний API-ключ автоматично записуються у файл **`lampa_settings.txt`** у корені репозиторію, щоб ви завжди мали їх під рукою.
@@ -157,7 +158,7 @@ Downloader на Samsung не працює (Tizen — не Android), тому:
 
 **Рішення — фіксований порт для піров + проброс на роутері:**
 
-1. **Порт вже налаштовано** у цьому репозиторії: `42116` (TCP+UDP) відкрито в `docker-compose.yml` і задано в TorrServer (`PeersListenPort`) через `configure.ps1`. Змінити можна у `.env` (`TORRSERVER_PEER_PORT`).
+1. **Порт вже налаштовано** у цьому репозиторії: `42116` (TCP+UDP) відкрито в `docker-compose.yml` і задано в TorrServer (`PeersListenPort`) через `configure.ps1`. Змінити можна у `.env` (`TORRSERVER_PEER_PORT`), після чого запустіть інсталятор і оберіть REPAIR.
 
 2. **Проброс на роутері (обов'язково для WAN).** Зайдіть у налаштування роутера → **Port Forwarding / Віртуальний сервер** і додайте правило:
    - Зовнішній порт: `42116`, протокол: **TCP і UDP**
@@ -197,7 +198,7 @@ Downloader на Samsung не працює (Tizen — не Android), тому:
 1. Згенеруйте WARP-профіль (створює безкоштовний акаунт):
    ```powershell
    docker run --rm -v "${PWD}\warp:/data" -w //data alpine sh -c `
-     "apk add --no-cache curl >/dev/null && curl -sL -o wgcf https://github.com/ViRb3/wgcf/releases/download/v2.2.22/wgcf_2.2.22_linux_amd64 && chmod +x wgcf && ./wgcf register --accept-tos && ./wgcf generate && cat wgcf-profile.conf"
+     "apk add --no-cache curl >/dev/null && curl -sL -o wgcf https://github.com/ViRb3/wgcf/releases/download/v2.2.31/wgcf_2.2.31_linux_amd64 && chmod +x wgcf && ./wgcf register --accept-tos && ./wgcf generate && cat wgcf-profile.conf"
    ```
    > На ARM-пристроях (Raspberry Pi, частина NAS) замініть `linux_amd64` на `linux_arm64` (або `linux_armv7`). Інсталятор `install.sh` / `install.bat` робить це автоматично і звіряє SHA256 завантаженого файлу.
 2. З виводу візьміть `PrivateKey` та перший `Address` і впишіть у `.env`:
@@ -352,3 +353,9 @@ $t = Invoke-RestMethod -Uri "http://127.0.0.1:8090/torrents" -Method Post `
 - В Lampa вказано саме LAN-IP ПК, а не `localhost`: `http://192.168.1.165:9117` (свій IP: `ipconfig` → рядок IPv4).
 - Телевізор і ПК в **одній мережі** (без «гостьового» Wi-Fi чи AP-isolation).
 - Брандмауер Windows пропускає вхідні на порт `9117` для приватної мережі.
+
+### 7. «Неможливо отримати HASH, спробуйте перезавантажити TorrServer»
+- **Причина:** трекери без magnet-посилань (напр. Toloka) віддають `.torrent`-файл через Jackett. До v1.2 це посилання містило адресу, вказану в Lampa для парсера, і з `127.0.0.1` або `localhost` TorrServer шукав файл у власному контейнері.
+- **Рішення:** оновіться до v1.2 (інсталятор → **UPDATE**) або запустіть **REPAIR**: Jackett видаватиме посилання `http://jackett:9117/...`, доступні для TorrServer завжди. У Lampa після цього повторіть пошук.
+- **Якщо не допомогло:** натисніть лупу біля трекера в Jackett (можливо, злетів логін) і перегляньте `docker logs jackett --tail 30`.
+- Через це кнопка завантаження `.torrent` у самій панелі Jackett не відкриється в браузері. Якщо вона потрібна або Lampa на Android відкриває торенти в окремому застосунку TorrServe, поставте `JACKETT_DOCKER_LINKS=0` у `.env` і запустіть REPAIR.

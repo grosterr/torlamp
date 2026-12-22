@@ -92,7 +92,8 @@ function Set-JackettFlareSolverr {
     #   - LocalBindAddress -> '*' so Docker port-mapping works (127.0.0.1
     #     inside a container rejects traffic from the host)
     #   - AllowExternal    -> required together with the wildcard bind
-    param([string]$Url)
+    #   - BaseUrlOverride  -> .torrent links TorrServer can reach from Docker
+    param([string]$Url, [bool]$DockerLinks = $true)
     $cfgPath = Join-Path $PSScriptRoot 'jackett_config/Jackett/ServerConfig.json'
     if (-not (Test-Path $cfgPath)) {
         Write-Host "  - FlareSolverr: Jackett config not found yet -- skipped" -ForegroundColor Yellow
@@ -126,6 +127,17 @@ function Set-JackettFlareSolverr {
         $changed = $true
     }
 
+    # BaseUrlOverride -- mirrors setup_helpers.patch_jackett_config: only our own
+    # value is ever set or cleared, one entered in the Jackett UI is kept.
+    $ours    = 'http://jackett:9117'
+    $current = [string]$cfg.BaseUrlOverride
+    $wanted  = if ($DockerLinks) { $ours } else { '' }
+    if ($current -in '', $ours -and $current -ne $wanted) {
+        if ($cfg.PSObject.Properties.Name -contains 'BaseUrlOverride') { $cfg.BaseUrlOverride = $wanted }
+        else { $cfg | Add-Member -NotePropertyName BaseUrlOverride -NotePropertyValue $wanted }
+        $changed = $true
+    }
+
     if (-not $changed) {
         Write-Host "  = Jackett config: already OK (FlareSolverr, CORS, bind)" -ForegroundColor DarkGray
         return
@@ -153,8 +165,8 @@ Write-Host "Tuning TorrServer:" -ForegroundColor Cyan
 # so a Raspberry Pi is not asked to hold a 2 GiB cache).
 $cache = if ($env['TORRSERVER_CACHE_SIZE']) { [long]$env['TORRSERVER_CACHE_SIZE'] } else {
     $totalRam = try { (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory } catch { 0 }
-    if ($totalRam -gt 0) { [math]::Max(268435456, [math]::Min(2147483648, [long]($totalRam / 4))) }
-    else { 2147483648 }
+    if ($totalRam -gt 0) { [math]::Max(268435456, [math]::Min(2147483647, [long]($totalRam / 4))) }
+    else { 2147483647 }
 }
 $conn  = if ($env['TORRSERVER_CONN_LIMIT'])  { [int]$env['TORRSERVER_CONN_LIMIT'] }   else { 1000 }
 $port  = if ($env['TORRSERVER_PEER_PORT'])   { [int]$env['TORRSERVER_PEER_PORT'] }    else { 42116 }
@@ -172,7 +184,7 @@ Write-Host "Linking FlareSolverr (Cloudflare bypass):" -ForegroundColor Cyan
 $fsUrl = if ($env['ENABLE_FLARESOLVERR'] -eq '0') { '' }
          elseif ($env['JACKETT_FLARESOLVERR_URL']) { $env['JACKETT_FLARESOLVERR_URL'] }
          else { 'http://flaresolverr:8191' }
-Set-JackettFlareSolverr -Url $fsUrl
+Set-JackettFlareSolverr -Url $fsUrl -DockerLinks ($env['JACKETT_DOCKER_LINKS'] -ne '0')
 # Jackett may have just restarted above -- wait until it serves again so callers
 # (e.g. the indexer-add step) don't hit it mid-restart.
 Wait-ForService -Url $JackettUrl -Name 'Jackett' -TimeoutSec 30 | Out-Null
